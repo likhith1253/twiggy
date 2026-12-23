@@ -1,0 +1,70 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, ApiError, messageOf, type Cart, type Item, type Preview } from "./api";
+
+export type Conflict = { dish_id: string; quantity: number; removes: string[] };
+
+/** The cart shown on screen is always the server's last answer. */
+export function useCart() {
+  const [cart, setCart] = useState<Cart | null>(null);
+  const [error, setError] = useState("");
+  const [conflict, setConflict] = useState<Conflict | null>(null);
+  const latest = useRef<Cart | null>(null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+
+  const show = useCallback((next: Cart) => {
+    latest.current = next;
+    setCart(next);
+  }, []);
+
+  // One change at a time, so quick taps on + never work from an old quantity.
+  const enqueue = useCallback(<T,>(job: () => Promise<T>): Promise<T> => {
+    const done = queue.current.then(job);
+    queue.current = done.catch(() => {});
+    return done;
+  }, []);
+
+  const refresh = useCallback(
+    () => enqueue(async () => show(await api<Cart>("/api/cart"))).catch((e) => setError(messageOf(e))),
+    [enqueue, show],
+  );
+  useEffect(() => void refresh(), [refresh]);
+
+  async function send(body: { dish_id: string; quantity: number; mode?: string; replace_cart?: boolean }) {
+    setError("");
+    try {
+      show(await api<Cart>("/api/cart", { body }));
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "DIFFERENT_RESTAURANT")
+        setConflict({ ...body, removes: (e.data.would_remove as string[]) ?? [] });
+      else setError(messageOf(e));
+      return false;
+    }
+  }
+
+  return {
+    cart,
+    error,
+    conflict,
+    show,
+    refresh,
+    add: (dish_id: string) => enqueue(() => send({ dish_id, quantity: 1 })),
+    step: (item: Item, by: number) =>
+      enqueue(() => {
+        const now = latest.current?.items.find((i) => i.dish_id === item.dish_id && !i.for);
+        return send({ dish_id: item.dish_id, quantity: Math.max(0, (now?.quantity ?? 0) + by), mode: "set" });
+      }),
+    removeFor: (item: Item) =>
+      enqueue(async () =>
+        show(await api<Cart>(`/api/cart/${item.dish_id}/${encodeURIComponent(item.for!)}`, { method: "DELETE" })),
+      ).catch((e) => setError(messageOf(e))),
+    replace: () => {
+      const { dish_id, quantity } = conflict!;
+      setConflict(null);
+      return enqueue(() => send({ dish_id, quantity, replace_cart: true }));
+    },
+    keep: () => setConflict(null),
+    preview: () => enqueue(() => api<Preview>("/api/orders/preview", { method: "POST" })),
+  };
+}
+export type CartControl = ReturnType<typeof useCart>;

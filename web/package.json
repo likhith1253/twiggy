@@ -4,9 +4,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build"
+    "build": "tsc && vite build",
+    "test": "node --test test/*.test.ts"
   },
   "dependencies": {
+    "@fontsource-variable/anek-devanagari": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
