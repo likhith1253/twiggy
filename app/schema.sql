@@ -27,3 +27,120 @@ CREATE TABLE IF NOT EXISTS dishes (
 
 CREATE INDEX IF NOT EXISTS restaurants_city ON restaurants (city);
 CREATE INDEX IF NOT EXISTS dishes_restaurant ON dishes (restaurant_id);
+
+CREATE TABLE IF NOT EXISTS users (
+    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    email         text UNIQUE, -- NULL for eval users, who have no login
+    password_hash text,
+    name          text NOT NULL,
+    diet          text NOT NULL CHECK (diet IN ('veg', 'jain', 'eggetarian', 'nonveg')),
+    allergens     text[] NOT NULL DEFAULT '{}',
+    city          text NOT NULL,
+    address       text NOT NULL,
+    lat           double precision NOT NULL,
+    lng           double precision NOT NULL,
+    budget        integer NOT NULL CHECK (budget > 0),
+    created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+-- Only the SHA-256 of a token is stored, so a leaked table can't be used to log in.
+CREATE TABLE IF NOT EXISTS tokens (
+    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    hash       text NOT NULL UNIQUE,
+    user_id    uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    label      text NOT NULL,
+    kind       text NOT NULL CHECK (kind IN ('session', 'assistant')),
+    permission text NOT NULL CHECK (permission IN ('cart', 'tap', 'auto')),
+    auto_limit integer CHECK (auto_limit > 0), -- rupees per day, NULL means no limit
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz,
+    revoked_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS group_orders (
+    code         text PRIMARY KEY,
+    host_id      uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    closed_at    timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS group_members (
+    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    code       text NOT NULL REFERENCES group_orders (code) ON DELETE CASCADE,
+    token_hash text NOT NULL UNIQUE,
+    name       text NOT NULL,
+    diet       text NOT NULL CHECK (diet IN ('veg', 'jain', 'eggetarian', 'nonveg')),
+    allergens  text[] NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS carts (
+    user_id       uuid PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    restaurant_id text REFERENCES restaurants (id)
+);
+
+CREATE TABLE IF NOT EXISTS cart_items (
+    user_id   uuid NOT NULL REFERENCES carts (user_id) ON DELETE CASCADE,
+    dish_id   text NOT NULL REFERENCES dishes (id),
+    member_id uuid REFERENCES group_members (id) ON DELETE CASCADE, -- who eats it, NULL is the user
+    quantity  integer NOT NULL CHECK (quantity BETWEEN 1 AND 50),
+    UNIQUE NULLS NOT DISTINCT (user_id, dish_id, member_id)
+);
+
+CREATE TABLE IF NOT EXISTS quotes (
+    id          text PRIMARY KEY, -- the confirmation id
+    user_id     uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    snapshot    jsonb NOT NULL,
+    total       integer NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    expires_at  timestamptz NOT NULL,
+    confirms    text UNIQUE REFERENCES quotes (id) ON DELETE CASCADE, -- set on the second id of a large order
+    approved_at timestamptz,
+    evidence    text CHECK (evidence IN ('client_prompted', 'human_tapped'))
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+    id            text PRIMARY KEY,
+    user_id       uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    quote_id      text NOT NULL UNIQUE REFERENCES quotes (id),
+    restaurant_id text NOT NULL REFERENCES restaurants (id),
+    token_id      uuid REFERENCES tokens (id) ON DELETE SET NULL,
+    snapshot      jsonb NOT NULL,
+    receipt       jsonb NOT NULL,
+    total         integer NOT NULL,
+    placed_at     timestamptz NOT NULL DEFAULT now(),
+    cancelled_at  timestamptz
+);
+CREATE INDEX IF NOT EXISTS orders_user ON orders (user_id, placed_at DESC);
+
+-- Append only: nothing updates or deletes these rows.
+CREATE TABLE IF NOT EXISTS events (
+    id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    at      timestamptz NOT NULL DEFAULT now(),
+    user_id uuid,
+    source  text NOT NULL,
+    kind    text NOT NULL,
+    data    jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_kind ON events (kind, at);
+
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id text PRIMARY KEY,
+    data      jsonb NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS oauth_grants (
+    hash       text PRIMARY KEY, -- of a pending request, a code or a refresh token
+    kind       text NOT NULL CHECK (kind IN ('request', 'code', 'refresh')),
+    client_id  text NOT NULL REFERENCES oauth_clients (client_id) ON DELETE CASCADE,
+    user_id    uuid REFERENCES users (id) ON DELETE CASCADE,
+    token_id   uuid REFERENCES tokens (id) ON DELETE CASCADE,
+    data       jsonb NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+
+-- One Genie conversation per user.
+CREATE TABLE IF NOT EXISTS chats (
+    user_id  uuid PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    messages jsonb NOT NULL DEFAULT '[]',
+    pending  text -- the confirmation id waiting for a yes
+);

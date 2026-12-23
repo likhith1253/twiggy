@@ -1,0 +1,158 @@
+import hashlib
+import hmac
+import secrets
+from dataclasses import dataclass
+from datetime import timedelta
+
+from .db import Rule, digest, log, tx
+from .policy import DIETS
+
+SCRYPT = {"n": 2**14, "r": 8, "p": 1}
+CITY_ALIASES = {"bangalore": "bengaluru", "bombay": "mumbai", "new delhi": "delhi"}
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who is asking, and what the token they used is allowed to do."""
+
+    user: dict
+    token_id: str
+    label: str
+    kind: str  # "session" is the person logged in on Twiggy, "assistant" is any AI
+    permission: str  # "cart", "tap" or "auto"
+    auto_limit: int | None
+
+    @property
+    def id(self):
+        return self.user["id"]
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    return f"{salt.hex()}${hashlib.scrypt(password.encode(), salt=salt, **SCRYPT).hex()}"
+
+
+def check_password(password: str, stored: str) -> bool:
+    salt, want = stored.split("$")
+    got = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), **SCRYPT)
+    return hmac.compare_digest(got, bytes.fromhex(want))
+
+
+DUMMY_HASH = hash_password("no such user")
+
+
+def city_centre(conn, city: str) -> dict:
+    name = city.strip().lower()
+    row = conn.execute(
+        "SELECT city, avg(lat) AS lat, avg(lng) AS lng FROM restaurants "
+        "WHERE lower(city) = %s GROUP BY city",
+        (CITY_ALIASES.get(name, name),),
+    ).fetchone()
+    if not row:
+        raise Rule("UNKNOWN_CITY", f"We don't deliver in {city!r} yet.")
+    return row
+
+
+def create_user(
+    conn, *, name, diet, allergens, city, budget, address=None, email=None, password=None
+) -> dict:
+    if diet not in DIETS:
+        raise Rule("BAD_DIET", f"diet must be one of {', '.join(DIETS)}")
+    # shortcut: every address in a city uses its centre, add geocoding for real distances
+    place = city_centre(conn, city)
+    user = conn.execute(
+        "INSERT INTO users (email, password_hash, name, diet, allergens, city, address, lat, lng,"
+        " budget) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+        "ON CONFLICT (email) DO NOTHING RETURNING *",
+        (
+            email and email.strip().lower(),
+            password and hash_password(password),
+            name,
+            diet,
+            allergens,
+            place["city"],
+            address or f"City centre, {place['city']}",
+            place["lat"],
+            place["lng"],
+            budget,
+        ),
+    ).fetchone()
+    if not user:
+        raise Rule("EMAIL_TAKEN", "That email already has an account. Log in instead.")
+    log(conn, user["id"], "twiggy", "user_created", city=place["city"], diet=diet)
+    return user
+
+
+def update_profile(caller: Caller, changes: dict) -> dict:
+    """changes may hold name, diet, allergens, city, address, budget."""
+    with tx() as conn:
+        user = {**caller.user, **changes}
+        if user["diet"] not in DIETS:
+            raise Rule("BAD_DIET", f"diet must be one of {', '.join(DIETS)}")
+        place = city_centre(conn, user["city"])
+        return conn.execute(
+            "UPDATE users SET name = %s, diet = %s, allergens = %s, city = %s, address = %s,"
+            " lat = %s, lng = %s, budget = %s WHERE id = %s RETURNING *",
+            (
+                user["name"],
+                user["diet"],
+                user["allergens"],
+                place["city"],
+                user["address"],
+                place["lat"],
+                place["lng"],
+                user["budget"],
+                caller.id,
+            ),
+        ).fetchone()
+
+
+def login(email: str, password: str) -> dict:
+    with tx() as conn:
+        user = conn.execute(
+            "SELECT * FROM users WHERE email = %s", (email.strip().lower(),)
+        ).fetchone()
+    # Hash even when the user is missing, so timing doesn't reveal which emails exist.
+    ok = check_password(password, user["password_hash"] if user else DUMMY_HASH)
+    if not (user and ok):
+        raise Rule("BAD_LOGIN", "Wrong email or password.")
+    return user
+
+
+def issue_token(
+    conn, user_id, *, label, kind="assistant", permission="tap", auto_limit=None, days=None
+) -> tuple[str, dict]:
+    """Returns the secret, shown once, and the stored row."""
+    secret = "twg_" + secrets.token_urlsafe(32)
+    row = conn.execute(
+        "INSERT INTO tokens (hash, user_id, label, kind, permission, auto_limit, expires_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, now() + %s) RETURNING *",
+        (
+            digest(secret),
+            user_id,
+            label,
+            kind,
+            permission,
+            auto_limit,
+            days and timedelta(days=days),
+        ),
+    ).fetchone()
+    return secret, row
+
+
+def resolve(secret: str | None, kind: str | None = None) -> Caller | None:
+    """The caller behind a token, or None if it is unknown, expired or revoked."""
+    if not secret:
+        return None
+    with tx() as conn:
+        token = conn.execute(
+            "SELECT * FROM tokens WHERE hash = %s AND revoked_at IS NULL "
+            "AND (expires_at IS NULL OR expires_at > now())",
+            (digest(secret),),
+        ).fetchone()
+        if not token or (kind and token["kind"] != kind):
+            return None
+        user = conn.execute("SELECT * FROM users WHERE id = %s", (token["user_id"],)).fetchone()
+    return Caller(
+        user, token["id"], token["label"], token["kind"], token["permission"], token["auto_limit"]
+    )

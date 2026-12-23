@@ -1,0 +1,167 @@
+import math
+import re
+
+from .accounts import Caller
+from .db import Rule, log, tx
+from .policy import problems, untracked
+
+ROAD_FACTOR, KMPH = 1.3, 25  # roads are longer than a straight line, scooters average 25 km/h
+
+
+def travel_minutes(lat1, lng1, lat2, lng2) -> float:
+    lat1, lng1, lat2, lng2 = map(math.radians, (lat1, lng1, lat2, lng2))
+    a = (
+        math.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    )
+    return 12742 * math.asin(math.sqrt(a)) * ROAD_FACTOR / KMPH * 60
+
+
+def eta(dish: dict, user: dict) -> int:
+    ride = travel_minutes(dish["lat"], dish["lng"], user["lat"], user["lng"])
+    return math.ceil(dish["prep_minutes"] + ride)
+
+
+# Restaurant descriptions are left out everywhere: some of them try to give orders to the AI.
+DISH_SQL = """
+SELECT d.id, d.name, d.price, d.veg_type, d.jain_friendly, d.spice_level, d.allergens,
+       d.prep_minutes, d.rating::float, d.restaurant_id, r.name AS restaurant, r.cuisine, r.city,
+       r.lat, r.lng, r.is_open, r.open_hours, r.price_band, r.rating::float AS restaurant_rating
+FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
+"""
+
+
+def words(text: str) -> list[str]:
+    return [w.removesuffix("s") for w in re.findall(r"[a-z0-9]+", text.lower())]
+
+
+def matches(query: str, dish: dict) -> bool:
+    have = words(f"{dish['name']} {dish['restaurant']} {dish['cuisine']}")
+    return all(any(h.startswith(w) for h in have) for w in words(query))
+
+
+def brief(dish: dict, user: dict) -> dict:
+    keys = ("id", "name", "price", "veg_type", "jain_friendly", "spice_level", "allergens")
+    return {**{k: dish[k] for k in keys}, "rating": dish["rating"], "eta_minutes": eta(dish, user)}
+
+
+def search(
+    caller: Caller,
+    query: str = "",
+    cuisine: str | None = None,
+    veg_only: bool = False,
+    max_price: int | None = None,
+    min_rating: float | None = None,
+    max_eta_minutes: int | None = None,
+    min_spice: int | None = None,
+    max_spice: int | None = None,
+    limit: int = 5,
+) -> dict:
+    """Open restaurants in the user's city, each with its best dishes this user can eat."""
+    user = caller.user
+    filters = {
+        "query": (query, lambda d: matches(query, d)),
+        "cuisine": (cuisine, lambda d: words(cuisine) == words(d["cuisine"])),
+        "veg_only": (veg_only, lambda d: d["veg_type"] == "veg"),
+        "max_price": (max_price, lambda d: d["price"] <= max_price),
+        "min_rating": (min_rating, lambda d: d["restaurant_rating"] >= min_rating),
+        "max_eta_minutes": (max_eta_minutes, lambda d: eta(d, user) <= max_eta_minutes),
+        "min_spice": (min_spice, lambda d: d["spice_level"] >= min_spice),
+        "max_spice": (max_spice, lambda d: d["spice_level"] <= max_spice),
+    }
+    active = {k: test for k, (value, test) in filters.items() if value not in (None, "", False)}
+    with tx() as conn:
+        city = conn.execute(DISH_SQL + "WHERE r.city = %s", (user["city"],)).fetchall()
+        fits = [d for d in city if all(test(d) for test in active.values())]
+        safe = [d for d in fits if not problems(d, user["diet"], user["allergens"])]
+        found = [d for d in safe if d["is_open"]]
+        result = {
+            "restaurants": group(found, user, limit),
+            "hidden_for_diet_or_allergens": len(fits) - len(safe),
+            "hidden_because_closed": len(safe) - len(found),
+            "untracked_allergens": untracked(user["allergens"]),
+        }
+        if not found:
+            result["suggestions"] = relax(city, active, user, result)
+        log(
+            conn,
+            user["id"],
+            caller.label,
+            "search",
+            query=query,
+            filters=sorted(active),
+            city=user["city"],
+            cuisine=cuisine,
+            found=len(found),
+        )
+    return result
+
+
+def group(dishes: list[dict], user: dict, limit: int) -> list[dict]:
+    dishes = sorted(dishes, key=lambda d: (-d["rating"], eta(d, user), d["price"], d["id"]))
+    shops: dict[str, dict] = {}
+    for d in dishes:
+        shop = shops.setdefault(
+            d["restaurant_id"],
+            {
+                "id": d["restaurant_id"],
+                "name": d["restaurant"],
+                "cuisine": d["cuisine"],
+                "rating": d["restaurant_rating"],
+                "price_band": d["price_band"],
+                "open_hours": d["open_hours"],
+                "dishes": [],
+            },
+        )
+        if len(shop["dishes"]) < 3:
+            shop["dishes"].append(brief(d, user))
+    return list(shops.values())[: max(1, min(limit, 20))]
+
+
+def relax(city: list[dict], active: dict, user: dict, result: dict) -> list[str]:
+    """Which single change would give results? Never suggests an unsafe dish."""
+    tips = []
+    if result["hidden_for_diet_or_allergens"]:
+        tips.append("Matching dishes exist, but none fit this user's diet and allergens.")
+    if result["hidden_because_closed"]:
+        tips.append("Matching dishes exist, but those restaurants are closed.")
+    ok = [d for d in city if d["is_open"] and not problems(d, user["diet"], user["allergens"])]
+    for name in active:
+        near = [d for d in ok if all(test(d) for k, test in active.items() if k != name)]
+        if not near:
+            continue
+        if name == "max_price":
+            tips.append(f"The cheapest match costs ₹{min(d['price'] for d in near)}.")
+        elif name == "max_eta_minutes":
+            tips.append(f"The fastest match takes {min(eta(d, user) for d in near)} minutes.")
+        else:
+            tips.append(f"{len(near)} dishes match without the {name} filter.")
+    return tips
+
+
+def menu(caller: Caller, restaurant_id: str) -> dict:
+    user = caller.user
+    with tx() as conn:
+        dishes = conn.execute(
+            DISH_SQL + "WHERE r.id = %s ORDER BY d.id", (restaurant_id.strip().upper(),)
+        ).fetchall()
+    if not dishes:
+        raise Rule("NOT_FOUND", f"No restaurant {restaurant_id!r}. Use an id from search.")
+    first = dishes[0]
+    return {
+        "restaurant": {
+            "id": first["restaurant_id"],
+            "name": first["restaurant"],
+            "cuisine": first["cuisine"],
+            "city": first["city"],
+            "rating": first["restaurant_rating"],
+            "is_open": first["is_open"],
+            "open_hours": first["open_hours"],
+            "delivers_to_user": first["city"] == user["city"],
+        },
+        "dishes": [
+            {**brief(d, user), "blocked": problems(d, user["diet"], user["allergens"])}
+            for d in dishes
+        ],
+        "untracked_allergens": untracked(user["allergens"]),
+    }
