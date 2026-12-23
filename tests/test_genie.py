@@ -118,8 +118,12 @@ def test_ask_or_act(text, cart_is_empty, expected):
     [
         (
             "order something spicy under 300 that arrives in 30 minutes",
-            {"max_price": 300, "max_eta_minutes": 30},
+            {"max_price": 300, "max_eta_minutes": 30, "min_spice": 3},
         ),
+        ("something spicy, no peanuts", {"min_spice": 3}),
+        ("swap it for something less spicy", {}),
+        ("not too spicy please", {}),
+        ("spicy mat banana", {}),
         ("below ₹1,200", {"max_price": 1200}),
         ("₹250 ke andar kuch", {"max_price": 250}),
         ("within 100 minutes", {"max_eta_minutes": 100}),
@@ -206,7 +210,8 @@ def providers(monkeypatch):
     """providers({"gemini": reply, "groq": reply}) fakes both and returns the requests they got."""
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     monkeypatch.setenv("GROQ_API_KEY", "test")
-    monkeypatch.delenv("LLM_PROVIDERS", raising=False)
+    monkeypatch.setenv("LLM_PROVIDERS", "gemini,groq")
+    llm.resting.clear()
 
     def setup(replies):
         seen = []
@@ -271,6 +276,15 @@ def test_waits_once_for_a_short_rate_limit(providers):
     assert len(seen) == 4
 
 
+def test_a_provider_over_its_limit_is_left_alone(providers):
+    busy = httpx.Response(429, headers={"retry-after": "30"})
+    good = [httpx.Response(200, text=GOOD), httpx.Response(200, text=GOOD)]
+    seen = providers({"gemini": busy, "groq": good})
+    asyncio.run(collect())
+    asyncio.run(collect())
+    assert [name for name, _ in seen] == ["gemini", "groq", "groq"]
+
+
 def test_tool_calls_are_put_together_and_signatures_go_only_to_gemini(providers):
     signed = {"google": {"thought_signature": "abc"}}
 
@@ -303,3 +317,25 @@ def test_an_allergy_without_a_food_is_asked_about():
     assert genie.unclear_allergy("I have an allergy, get me dinner")
     assert not genie.unclear_allergy("I don't have any allergies")
     assert not genie.unclear_allergy("what about my allergies")
+
+
+def test_the_screen_gets_only_dishes_that_fit():
+    dish = {
+        "dish_id": "D1",
+        "name": "Egg Roll",
+        "price": 90,
+        "veg_type": "egg",
+        "jain_friendly": False,
+        "spice_level": 2,
+        "rating": 4.1,
+        "eta_minutes": 20,
+        "allergens": ["egg"],
+    }
+    plain = {**dish, "dish_id": "D2", "name": "Dosa", "allergens": []}
+    blocked = {**plain, "dish_id": "D3", "blocked": ["not vegetarian"]}
+    shop = {"restaurant_id": "R1", "name": "Roll Corner"}
+    menu = {"restaurant": shop, "dishes": [dish, plain, blocked]}
+    search = {"restaurants": [{**shop, "dishes": [dish, plain, blocked]}]}
+    for data in (menu, search):
+        shown = genie.for_screen(data, ["egg"])["dishes"]
+        assert [(d["id"], d["restaurant"]) for d in shown] == [("D2", "Roll Corner")]

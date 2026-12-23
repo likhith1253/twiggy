@@ -21,7 +21,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from . import accounts, llm, orders
 from .accounts import Caller
 from .api import Session
-from .db import Rule, digest, tx
+from .db import Rule, digest, log, tx
 from .mcp_server import storable
 from .policy import expand, lookup, problems
 
@@ -50,14 +50,18 @@ Cart now: {cart}
 Found last time: {found}
 
 Rules:
-- Reply in the user's language and script. Hinglish gets Hinglish. Keep it under 60 words.
+- Reply in {language}. Keep it under 60 words.
 - Use tools for facts. Only name dishes, prices and times that a tool returned.
-- Put every limit the user gave (price, minutes, spice, rating, cuisine) into the search fields.
+- Put every limit the user gave (price, minutes, spice, rating, cuisine) into the search fields, \
+and no limit they didn't give.
 - When the user wants food, search, pick the best match yourself, add it and stop. Search \
 also matches restaurant names, so check that the dish itself is what they asked for. "For two" \
 means quantity 2. "Make it two" means mode "set" with quantity 2.
+- After adding, say in one short sentence what you picked and why. Leave out price and time, \
+because the app shows both right after you.
 - To swap a dish, find the new one first, then set the old one to 0 and add the new one.
-- If what they asked for isn't available, say so plainly and offer the one or two closest dishes. \
+- If a dish isn't found, search again with its main word, like "biryani". If what they asked for \
+isn't available, say so plainly and offer the one or two closest dishes. \
 Don't add a different dish until they agree.
 - If something important is unclear, ask one short question. Otherwise decide. {asked}
 - You can't place or cancel orders, so never say you did. The app shows the price and asks for the \
@@ -198,8 +202,15 @@ def question(text: str, cart_is_empty: bool) -> str | None:
     return None
 
 
+SPICY = r"(?:spicy|teekha|tikha|teekhi)"
+MILD = (  # "not too spicy", "spicy mat", but not the "no" of "something spicy, no peanuts"
+    rf"\b(?:less|not|no|non|nothing|too|without|don'?t|kam|bina)[ -](?:\w+ )?{SPICY}"
+    rf"|{SPICY} (?:mat|nahi|na|kam)\b"
+)
+
+
 def limits(text: str) -> dict:
-    """Price and time limits in the user's words, so they reach the search even if the model
+    """Price, time and spice limits in the user's words, so they reach the search even if the model
     forgets them."""
     text = text.lower().replace(",", "")
     prices = re.findall(
@@ -208,9 +219,11 @@ def limits(text: str) -> dict:
         text,
     ) + re.findall(r"(\d{2,5}) ?(?:rs|rupees|rupaye)? (?:ke andar|se kam|tak|or less)\b", text)
     minutes = re.findall(r"\b(\d{1,3}) ?-?min", text)
+    spicy = re.search(rf"\b{SPICY}\b", text)
     return {
         **({"max_price": int(prices[-1])} if prices else {}),
         **({"max_eta_minutes": int(minutes[-1])} if minutes else {}),
+        **({"min_spice": 3} if spicy and not re.search(MILD, text) else {}),
     }
 
 
@@ -536,7 +549,7 @@ def without_questions(text: str) -> str:
 
 async def use_tool(turn: Turn, client: Client, call: dict) -> str:
     """Run one tool and return what the model should read."""
-    name, start = call["function"]["name"], asyncio.get_running_loop().time()
+    name, start, shown = call["function"]["name"], asyncio.get_running_loop().time(), {}
     try:
         args = json.loads(call["function"]["arguments"] or "{}")
         args = {k: v for k, v in args.items() if v is not None}
@@ -546,7 +559,8 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
         return f"UNKNOWN_TOOL: There is no {name[:40]} tool."
     if name == "search_restaurants":
         for key, value in turn.limits.items():
-            args[key] = min(args.get(key, value), value)
+            stricter = max if key == "min_spice" else min
+            args[key] = stricter(args.get(key, value), value)
     if name == "add_to_cart" and args.get("replace_cart") and not may_replace(turn):
         args["replace_cart"] = False  # the server then says what would be lost, so the model asks
     turn.emit({"type": "tool_start", "id": call["id"], "name": name, "args": args})
@@ -564,6 +578,7 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
             logger.exception("tool %s failed", name)
             ok, data = False, "SERVER_ERROR: That didn't work. Check view_cart before trying again."
     if name in ("search_restaurants", "get_menu") and ok:
+        shown = for_screen(data, turn.avoid)
         data = shorten(data, turn.avoid)
         turn.found = json.dumps(data, ensure_ascii=False)[:1500]
     if name == "add_to_cart":
@@ -575,7 +590,7 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
     summary = summarise(name, data) if ok else data[:160]
     turn.tools.append({"name": name, "ok": ok, "summary": summary})
     ms = round((asyncio.get_running_loop().time() - start) * 1000)
-    end = {"type": "tool_end", "id": call["id"], "name": name, "ok": ok}
+    end = {"type": "tool_end", "id": call["id"], "name": name, "ok": ok, **shown}
     turn.emit({**end, "summary": summary, "ms": ms})
     return data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
 
@@ -584,6 +599,28 @@ def may_replace(turn: Turn) -> bool:
     """Emptying the cart needs the user's word: they said so, or they are answering a question."""
     said = re.search(r"\b(?:replace|instead|empty|clear|start over|hata)\b", turn.message.lower())
     return bool(said or turn.last.get("asked"))
+
+
+def fits(dish: dict, avoid: list[str]) -> bool:
+    return not dish.get("blocked") and not problems(dish, "nonveg", avoid)
+
+
+def for_screen(data: dict, avoid: list[str]) -> dict:
+    """The first dishes the model saw, so the chat can draw them."""
+    shops = data["restaurants"] if "restaurants" in data else [{**data["restaurant"], **data}]
+    keys = ("name", "price", "veg_type", "spice_level", "rating", "eta_minutes")
+    dishes = [
+        {
+            "id": d["dish_id"],
+            **{k: d[k] for k in keys},
+            "restaurant": r["name"],
+            "restaurant_id": r["restaurant_id"],
+        }
+        for r in shops
+        for d in r["dishes"]
+        if fits(d, avoid)
+    ]
+    return {"dishes": dishes[:8]}
 
 
 def shorten(data: dict, avoid: list[str]) -> dict:
@@ -596,7 +633,7 @@ def shorten(data: dict, avoid: list[str]) -> dict:
             f" {d['eta_minutes']} min, rated {d['rating']},"
             f" allergens listed: {' '.join(d['allergens']) or 'none'}"
             for d in dishes
-            if not d.get("blocked") and not problems(d, "nonveg", avoid)
+            if fits(d, avoid)
         ]
 
     if "dishes" in data:
@@ -626,6 +663,8 @@ def system_prompt(turn: Turn, cart: dict, asked_before: bool) -> dict:
         f"{i['quantity']} x {i['name']} ({i['dish_id']}), ₹{i['price']}" for i in cart["items"]
     ]
     text = PROMPT.format(
+        # Decided here, because small models drift into Hinglish when they see Indian dish names.
+        language="the user's language and script, Hindi or Hinglish" if turn.hindi else "English",
         name=user["name"],
         diet=user["diet"],
         allergens=", ".join(user["allergens"]) or "none told",
@@ -655,6 +694,22 @@ busy: dict = {}
 def refuse_if_busy(caller: Caller) -> None:
     if caller.id in busy:
         raise Rule("BUSY", "One moment, I'm still working on your last message.")
+
+
+def count_chat(caller: Caller) -> None:
+    """The AI quota is small and shared by everyone."""
+    with tx() as conn:
+        n = conn.execute(
+            "SELECT count(*) AS everyone, count(*) FILTER (WHERE user_id = %s) AS mine"
+            " FROM events WHERE kind = 'chat' AND at > now() - interval '1 day'",
+            (caller.id,),
+        ).fetchone()
+        if n["mine"] >= 100 or n["everyone"] >= 2000:
+            raise Rule(
+                "CHAT_LIMIT",
+                "Genie has reached today's chat limit. You can still order from the suggestions.",
+            )
+        log(conn, caller.id, caller.label, "chat")
 
 
 async def run(caller: Caller, body: Message, emit) -> None:
@@ -691,6 +746,7 @@ def find_llm_error(error: BaseException) -> llm.LLMError | None:
 @router.post("")
 async def chat(body: Message, caller: Session):
     refuse_if_busy(caller)
+    await run_in_threadpool(count_chat, caller)
     queue: asyncio.Queue = asyncio.Queue()
     # Its own task, so closing the browser tab can't stop a turn half way.
     busy[caller.id] = asyncio.create_task(run(caller, body, queue.put_nowait))

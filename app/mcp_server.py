@@ -160,6 +160,7 @@ class Order(TypedDict):
     order_id: str
     status: Literal["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"]
     minutes_left: int
+    ride_minutes: int
     can_cancel: bool
     restaurant: RestaurantRef
     items: list[Item]
@@ -210,8 +211,12 @@ def search_restaurants(
     max_price: Annotated[int | None, Field(description="Rupees for one dish")] = None,
     min_rating: Annotated[float | None, Field(description="Restaurant rating, 0 to 5")] = None,
     max_eta_minutes: Annotated[int | None, Field(description="Delivered within")] = None,
-    min_spice: Annotated[int | None, Field(description="0 to 5. Use 3 for 'spicy'")] = None,
-    max_spice: Annotated[int | None, Field(description="0 to 5. Use 1 for 'mild'")] = None,
+    min_spice: Annotated[
+        int | None, Field(ge=0, le=5, description="0 to 5. Use 3 for 'spicy'")
+    ] = None,
+    max_spice: Annotated[
+        int | None, Field(ge=0, le=5, description="0 to 5. Use 1 for 'mild'")
+    ] = None,
     limit: Annotated[int, Field(description="How many restaurants, 1 to 20")] = 5,
     sort: Annotated[
         Literal["rating", "price", "eta"],

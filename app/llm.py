@@ -1,9 +1,10 @@
-"""One streaming chat call to Gemini or Groq. Both speak the OpenAI chat-completions format."""
+"""One streaming chat call to Groq, or to Gemini when Groq is busy. Both speak the OpenAI chat-completions format."""
 
 import asyncio
 import json
 import logging
 import os
+import time
 from collections.abc import AsyncIterator
 
 import httpx
@@ -20,8 +21,14 @@ PROVIDERS = {
         "key": "GROQ_API_KEY",
         "model": ("GROQ_MODEL", "openai/gpt-oss-120b"),
     },
+    "groq_small": {  # Groq counts each model's free quota separately
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "key": "GROQ_API_KEY",
+        "model": ("GROQ_SMALL_MODEL", "openai/gpt-oss-20b"),
+    },
 }
 TIMEOUT = httpx.Timeout(40, connect=8)
+resting: dict[str, float] = {}  # providers over their limit, and when they can be asked again
 LONGEST_WAIT = 20  # seconds we are willing to wait for a rate limit to pass
 # Gemini 3 wants its signature back with each tool call. This is Google's documented value for
 # calls that another model made.
@@ -43,7 +50,7 @@ class Unavailable(Exception):
 async def stream(messages: list[dict], tools: list[dict] | None = None) -> AsyncIterator[dict]:
     """Yields {"type": "text", "delta"} pieces, then one {"type": "final"} with the text, the tool
     calls, the token usage and who answered. Changes provider only while no text has been sent."""
-    wanted = os.environ.get("LLM_PROVIDERS", "gemini,groq").split(",")
+    wanted = os.environ.get("LLM_PROVIDERS", "groq,gemini,groq_small").split(",")
     names = [n.strip() for n in wanted if n.strip() in PROVIDERS]
     names = [n for n in names if os.environ.get(PROVIDERS[n]["key"])]
     if not names:
@@ -53,6 +60,9 @@ async def stream(messages: list[dict], tools: list[dict] | None = None) -> Async
         waits = []
         for name in names:
             sent = False
+            if not last_try and (rest := resting.get(name, 0) - time.monotonic()) > 0:
+                waits.append(rest)
+                continue
             try:
                 async for event in ask(name, messages, tools):
                     sent = sent or event["type"] == "text"
@@ -64,6 +74,7 @@ async def stream(messages: list[dict], tools: list[dict] | None = None) -> Async
                     raise LLMError("The AI stopped half way. Please send that again.") from e
                 if getattr(e, "retry_after", None) is not None:
                     waits.append(e.retry_after)
+                    resting[name] = time.monotonic() + e.retry_after
         if last_try or not waits or min(waits) > LONGEST_WAIT:
             break
         await asyncio.sleep(min(waits))

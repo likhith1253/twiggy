@@ -457,6 +457,7 @@ def describe(order: dict, now: datetime | None = None) -> dict:
         "restaurant": snap["restaurant"],
         "items": snap["items"],
         "total": order["total"],
+        "ride_minutes": max(1, snap["ride_minutes"]),
         "address": snap["address"],
         "placed_at": order["placed_at"].isoformat(),
         "receipt": order["receipt"],
