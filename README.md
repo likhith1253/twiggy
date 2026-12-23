@@ -1,44 +1,106 @@
 # Twiggy Genie
 
-Order food in six Indian cities from any AI assistant over MCP, or from the Genie web chat.
+Order food in six Indian cities by chatting with Genie, or from any AI assistant that speaks MCP.
 
-## Stack
+You choose what each assistant may do: fill your cart, order after you tap approve, or order alone up to a daily limit. Every order keeps a receipt that says who placed it and how we know you agreed.
 
-| Part | Built with |
+## Try it
+
+**Web app:** press **Try the demo**. It makes a fresh account, so there is no password to share. Signing up with any email works too.
+
+**From your own assistant:** get a token, then add the server.
+
+```bash
+curl -X POST http://localhost:8000/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "type": "http",
+      "url": "http://localhost:8000/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
+    }
+  }
+}
+```
+
+This token can order without a tap, so that a test script can finish an order. Tokens made on the **AI assistants** page ask for your tap unless you choose otherwise. Assistants that sign in with OAuth, like ChatGPT, use `/mcp-oauth`.
+
+| Tool | What it does |
 |---|---|
-| API and MCP server | Python, FastAPI |
-| Database | Postgres |
-| Web app | React, TypeScript, Vite |
+| `search_restaurants` | Finds dishes by name, cuisine, price, rating, spice and delivery time |
+| `get_menu` | One restaurant's dishes, with a reason on the ones you can't have |
+| `add_to_cart` | Adds a dish, or sets its exact quantity |
+| `view_cart` | The cart and its total |
+| `preview_order` | Freezes the price for 10 minutes and gives a confirmation id |
+| `place_order` | Orders, only with that id |
+| `track_order` | Status and minutes left |
+| `cancel_order` | Cancels until the kitchen starts |
+
+## What it does
+
+| | Feature | Status |
+|---|---|---|
+| M1 | Accounts, diet, allergens, a token for each assistant | Done |
+| M2 | Search, menus, cart, order status from placed to delivered | Done |
+| M3 | MCP server with typed inputs and outputs | Done |
+| M4 | Genie: many turns, one question when unclear, waits for a yes | Done |
+| M5 | Allergens, diet, a second yes above ₹2,000 and injected text, all checked in code | Done |
+| M6 | Eval script for the 40 intents | Done |
+| G1 | Streaming replies with every tool call shown | Done |
+| G2 | Remembers allergies and your usual dishes | Done |
+| G3 | Live order tracking, pushed to the page | Done |
+| Extra | Voice, Hindi and Hinglish, group orders, weather and time suggestions, insights | Done |
+
+[ARCHITECTURE.md](ARCHITECTURE.md) has the diagrams, the data model and the reasons behind each choice.
 
 ## Run it
 
 You need [uv](https://docs.astral.sh/uv/), Node 24 and a Postgres database.
 
 ```bash
-cp .env.example .env                               # fill in DATABASE_URL
-uv run --env-file .env python -m app.ingest        # create tables and load the menu
-uv run --env-file .env uvicorn app.main:app --reload
+cp .env.example .env        # fill in the values below
+cd web && npm install && npm run build && cd ..
+uv run --env-file .env python -m app.ingest
+uv run --env-file .env uvicorn app.main:app
 ```
 
-In a second terminal:
+Open http://localhost:8000.
 
-```bash
-cd web
-npm install
-npm run dev
-```
+| Variable | What it is |
+|---|---|
+| `DATABASE_URL` | Postgres connection string |
+| `PUBLIC_URL` | The address people open. Used in approval links and sign in |
+| `GEMINI_API_KEY`, `GROQ_API_KEY` | One is enough. With both, Groq answers when Gemini can't |
+| `ORDER_SPEED` | How much faster than real time orders move. Default 6 |
+
+To work on the web app, run `npm run dev` inside `web` next to the API.
 
 ## Tests
 
 ```bash
-uv run pytest
+uv run pytest                     # needs DATABASE_URL for the database tests
+cd web && npm test
+```
+
+They include 79 attacks through a real MCP client: fake and expired confirmation ids, unsafe dishes, closed restaurants, other people's orders and the text planted in restaurant descriptions.
+
+With the app running, the eval script sends the 40 intents through the chat and checks what ended up in the cart and the orders:
+
+```bash
+uv run python -m evals.run
 ```
 
 ## Folders
 
 ```
-app/     API, tables and dataset loader
+app/     API, MCP server, chat agent, tables and dataset loader
 data/    restaurants, dishes and test intents
+evals/   eval scripts
 tests/   tests
-web/     chat web app
+web/     web app
 ```
