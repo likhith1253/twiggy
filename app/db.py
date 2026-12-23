@@ -21,8 +21,8 @@ class Rule(Exception):
 def pool() -> ConnectionPool:
     return ConnectionPool(
         os.environ["DATABASE_URL"],
-        min_size=1,
-        max_size=8,
+        min_size=2,
+        max_size=int(os.environ.get("DB_CONNECTIONS", "8")),
         kwargs={"row_factory": dict_row},
         check=ConnectionPool.check_connection,  # Neon drops connections when it sleeps
         open=True,

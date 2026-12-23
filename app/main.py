@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg import DataError
@@ -13,6 +13,7 @@ from starlette.routing import Route
 from . import genie, groups, insights, mcp_server, oauth
 from .api import router
 from .db import Rule
+from .limits import RateLimit
 
 
 async def stay_awake():
@@ -46,11 +47,41 @@ class SmallBodies:
         if scope["type"] == "http" and size.isdigit() and int(size) > 1_000_000:
             reply = JSONResponse({"code": "TOO_LARGE", "message": "That is too much data."}, 413)
             return await reply(scope, receive, send)
-        await self.app(scope, receive, send)
+        read = 0
+
+        async def counted():
+            nonlocal read
+            message = await receive()
+            read += len(message.get("body", b""))
+            if read > 1_000_000:  # a chunked upload doesn't say its size first
+                raise HTTPException(413, "That is too much data.")
+            return message
+
+        async def guarded(message):
+            # FastAPI's /docs page loads its scripts from another site.
+            if message["type"] == "http.response.start" and scope["path"] != "/docs":
+                message = {**message, "headers": [*message["headers"], *HEADERS]}
+            await send(message)
+
+        await self.app(scope, counted, guarded)
 
 
+# Browsers then refuse to frame our pages, or to run scripts that we didn't serve.
+HEADERS = [
+    (
+        b"content-security-policy",
+        (
+            b"default-src 'self'; img-src 'self' data:; font-src 'self' data:;"
+            b" style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        ),
+    ),
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"same-origin"),
+    (b"strict-transport-security", b"max-age=31536000"),
+]
 app = FastAPI(title="Twiggy Commerce API", lifespan=lifespan)
 app.add_middleware(SmallBodies)
+app.add_middleware(RateLimit)
 app.include_router(router)
 app.include_router(oauth.router)
 app.include_router(genie.router)
@@ -63,7 +94,9 @@ for mcp in (mcp_server.mcp, oauth.mcp):
 
 @app.exception_handler(Rule)
 def refuse(request: Request, rule: Rule):
-    code = {"NOT_FOUND": 404, "BAD_LOGIN": 401, "NOT_ALLOWED": 403}.get(rule.code, 409)
+    code = {"NOT_FOUND": 404, "BAD_LOGIN": 401, "NOT_ALLOWED": 403, "CHAT_LIMIT": 429}.get(
+        rule.code, 409
+    )
     return JSONResponse({"code": rule.code, "message": rule.message, **rule.data}, code)
 
 
@@ -74,7 +107,7 @@ def unreadable(request: Request, error: Exception):
     return JSONResponse({"code": "BAD_INPUT", "message": "That text can't be read."}, 422)
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health():
     # No database call here, so keep-alive pings don't stop Neon from sleeping.
     return {"status": "ok"}
@@ -85,7 +118,7 @@ web = Path(__file__).parent.parent / "web" / "dist"
 if web.is_dir():
     app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")
 
-    @app.get("/{path:path}", include_in_schema=False)
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def page(path: str):
         if path.split("/")[0] in ("api", "mcp", "mcp-oauth", "oauth", ".well-known"):
             return JSONResponse({"code": "NOT_FOUND", "message": "No such address."}, 404)

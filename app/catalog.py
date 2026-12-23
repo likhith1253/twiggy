@@ -1,5 +1,9 @@
 import math
 import re
+import time
+from collections import defaultdict
+from functools import lru_cache
+from threading import Lock
 
 from .accounts import Caller
 from .db import Rule, log, tx
@@ -29,6 +33,27 @@ SELECT d.id, d.name, d.price, d.veg_type, d.jain_friendly, d.spice_level, d.alle
        r.lat, r.lng, r.is_open, r.open_hours, r.price_band, r.rating::float AS restaurant_rating
 FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
 """
+LOADING = Lock()
+
+
+def catalogue() -> dict:
+    """The whole menu, kept in memory for a minute, because reading 500 dishes from the database for
+    every search was slow. Only for browsing: carts and orders always read the database."""
+    with LOADING:  # one request loads it while the others wait
+        return load_catalogue(int(time.monotonic() // 60))
+
+
+@lru_cache(maxsize=1)
+def load_catalogue(minute: int) -> dict:
+    with tx() as conn:
+        dishes = conn.execute(DISH_SQL + "ORDER BY d.id").fetchall()
+    cities, shops = defaultdict(list), defaultdict(list)
+    for d in dishes:
+        cities[d["city"]].append(d)
+        shops[d["restaurant_id"]].append(d)
+    # Names from every city, so Delhi knows that biryani is a dish though nobody there makes it.
+    names = " ".join({d["name"] for d in dishes})
+    return {"cities": dict(cities), "shops": dict(shops), "names": names}
 
 
 SPELLINGS = {"biriyani": "biryani", "briyani": "biryani", "biriani": "biryani"}
@@ -38,15 +63,16 @@ FILLER = set(
 )
 
 
-def words(text: str) -> list[str]:
+@lru_cache(maxsize=10_000)
+def words(text: str) -> tuple[str, ...]:
     found = [w.removesuffix("s") for w in re.findall(r"[a-z0-9]+", text.lower())]
-    return [SPELLINGS.get(w, w) for w in found]
+    return tuple(SPELLINGS.get(w, w) for w in found)
 
 
 def wanted(query: str, diet: str) -> list[str]:
     """The words worth searching for. Every result already fits the user's own diet."""
     skip = FILLER | {"nonveg": set(), "eggetarian": set()}.get(diet, {"vegetarian", diet}) - {"veg"}
-    return words(" ".join(w for w in query.lower().split() if w.strip(",.!?") not in skip))
+    return list(words(" ".join(w for w in query.lower().split() if w.strip(",.!?") not in skip)))
 
 
 def has(text: str, terms: list[str]) -> bool:
@@ -54,10 +80,10 @@ def has(text: str, terms: list[str]) -> bool:
     return all(any(h.startswith(t) for h in have) for t in terms)
 
 
-def matcher(terms: list[str], dish_names: list[str]):
+def matcher(terms: list[str], dish_names: str):
     """A word that dish names use must be in the dish's own name. Otherwise "chicken biryani" would
     find a chicken roll at a biryani restaurant. Other words can match the restaurant or cuisine."""
-    food = [t for t in terms if has(" ".join(dish_names), [t])]
+    food = [t for t in terms if has(dish_names, [t])]
     # "Dosa House" names a place. "dosa" alone is the dish, even if a place has it in its name.
     place = len(food) < len(terms)
     return lambda d: (
@@ -88,10 +114,8 @@ def search(
 ) -> dict:
     """Open restaurants in the user's city, each with its best dishes this user can eat."""
     user = caller.user
-    with tx() as conn:
-        city = conn.execute(DISH_SQL + "WHERE r.city = %s", (user["city"],)).fetchall()
-        # From every city, so Delhi knows that biryani is a dish even though nobody there makes it.
-        names = [d["name"] for d in conn.execute("SELECT DISTINCT name FROM dishes")]
+    everything = catalogue()
+    city, names = everything["cities"].get(user["city"], []), everything["names"]
     terms = wanted(query, user["diet"])
     if "spicy" in terms:  # no dish has this in its name, so it can only mean the spice level
         terms.remove("spicy")
@@ -185,10 +209,7 @@ def relax(city: list[dict], active: dict, user: dict, result: dict) -> list[str]
 
 def menu(caller: Caller, restaurant_id: str) -> dict:
     user = caller.user
-    with tx() as conn:
-        dishes = conn.execute(
-            DISH_SQL + "WHERE r.id = %s ORDER BY d.id", (restaurant_id.strip().upper(),)
-        ).fetchall()
+    dishes = catalogue()["shops"].get(restaurant_id.strip().upper())
     if not dishes:
         raise Rule("NOT_FOUND", f"No restaurant {restaurant_id!r}. Use an id from search.")
     first = dishes[0]

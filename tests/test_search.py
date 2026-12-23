@@ -19,7 +19,7 @@ MENU = [
 
 def find(query, city, diet="nonveg"):
     dishes = [d for d in MENU if d["city"] == city]
-    return list(filter(matcher(wanted(query, diet), sorted({d["name"] for d in MENU})), dishes))
+    return list(filter(matcher(wanted(query, diet), " ".join(d["name"] for d in MENU)), dishes))
 
 
 @pytest.mark.parametrize("city", sorted({s["city"] for s in SHOPS.values()}))

@@ -75,7 +75,7 @@ Open http://localhost:8000.
 |---|---|
 | `DATABASE_URL` | Postgres connection string |
 | `PUBLIC_URL` | The address people open. Used in approval links and sign in |
-| `GEMINI_API_KEY`, `GROQ_API_KEY` | One is enough. With both, Groq answers when Gemini can't |
+| `GEMINI_API_KEY`, `GROQ_API_KEY` | One is enough. With both, Gemini answers when Groq is busy |
 | `ORDER_SPEED` | How much faster than real time orders move. Default 6 |
 
 To work on the web app, run `npm run dev` inside `web` next to the API.

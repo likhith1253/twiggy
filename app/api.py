@@ -263,7 +263,9 @@ async def live(order_id: str, caller: Anyone):
             seen = state
             if order["status"] in ("DELIVERED", "CANCELLED"):
                 return
-            await asyncio.sleep(2)
+            await asyncio.sleep(5)  # ten seconds is one minute of the order
+            if not await run_in_threadpool(accounts.active, caller):
+                return
             order = await run_in_threadpool(orders.track, caller, order_id)
 
     return StreamingResponse(stream(), media_type="text/event-stream")

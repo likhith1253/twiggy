@@ -166,14 +166,25 @@ def resolve(secret: str | None, kind: str | None = None) -> Caller | None:
     if not secret:
         return None
     with tx() as conn:
-        token = conn.execute(
-            "SELECT * FROM tokens WHERE hash = %s AND revoked_at IS NULL "
-            "AND (expires_at IS NULL OR expires_at > now())",
+        user = conn.execute(
+            "SELECT u.*, t.id AS token_id, t.label, t.kind, t.permission, t.auto_limit"
+            " FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = %s"
+            " AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > now())",
             (digest(secret),),
         ).fetchone()
-        if not token or (kind and token["kind"] != kind):
-            return None
-        user = conn.execute("SELECT * FROM users WHERE id = %s", (token["user_id"],)).fetchone()
-    return Caller(
-        user, token["id"], token["label"], token["kind"], token["permission"], token["auto_limit"]
-    )
+    if not user or (kind and user["kind"] != kind):
+        return None
+    token = [user.pop(k) for k in ("token_id", "label", "kind", "permission", "auto_limit")]
+    return Caller(user, *token)
+
+
+def active(caller: Caller) -> bool:
+    """Has this login or assistant been cut off since the request began?"""
+    with tx() as conn:
+        return bool(
+            conn.execute(
+                "SELECT 1 FROM tokens WHERE id = %s AND revoked_at IS NULL"
+                " AND (expires_at IS NULL OR expires_at > now())",
+                (caller.token_id,),
+            ).fetchone()
+        )

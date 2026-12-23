@@ -1,5 +1,7 @@
 import os
 
+os.environ["RATE_LIMITS"] = "off"  # hundreds of test users share one address
+
 import pytest
 
 from app import accounts, orders

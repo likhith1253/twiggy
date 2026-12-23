@@ -7,9 +7,20 @@ services:
     healthCheckPath: /health
     autoDeployTrigger: checksPass
     envVars:
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: twiggy-limits
+          property: connectionString
       - key: DATABASE_URL
         sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: GROQ_API_KEY
         sync: false
+
+  - type: keyvalue
+    name: twiggy-limits
+    plan: free
+    region: singapore
+    ipAllowList: [] # only our own service can connect

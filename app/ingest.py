@@ -80,6 +80,14 @@ def load(url: str) -> None:
         cur.execute((Path(__file__).parent / "views.sql").read_text())
         upsert(cur, "restaurants", restaurants)
         upsert(cur, "dishes", dishes)
+        # Previews nobody ordered and old logins are of no use any more.
+        cur.execute(
+            "DELETE FROM quotes q WHERE expires_at < now() - interval '1 day'"
+            " AND NOT EXISTS (SELECT FROM orders WHERE quote_id = q.id)"
+            " AND NOT EXISTS (SELECT FROM quotes s JOIN orders o ON o.quote_id = s.id"
+            " WHERE s.confirms = q.id)"
+        )
+        cur.execute("DELETE FROM oauth_grants WHERE expires_at < now()")
     print(f"loaded {len(restaurants)} restaurants and {len(dishes)} dishes")
 
 

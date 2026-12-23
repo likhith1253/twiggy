@@ -111,7 +111,7 @@ class Provider(OAuthAuthorizationServerProvider):
         for uri in client_info.redirect_uris:
             # Our own page sends the browser here, so javascript: and friends must not pass.
             local = uri.scheme == "http" and uri.host in ("localhost", "127.0.0.1", "[::1]")
-            if not (uri.scheme == "https" or local) or uri.fragment:
+            if not (uri.scheme == "https" or local) or uri.fragment or uri.username or uri.password:
                 raise RegistrationError("invalid_redirect_uri", "Use https, or http on localhost.")
         text = client_info.model_dump_json()
         if len(text) > 5000 or r"\u0000" in text:

@@ -2,6 +2,7 @@
 
 import re
 from difflib import get_close_matches
+from functools import lru_cache
 
 DIETS = ("veg", "jain", "eggetarian", "nonveg")
 TAGS = {"dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"}
@@ -35,11 +36,16 @@ def lookup(phrase: str) -> set[str]:
     return next((SYNONYMS[f] for f in forms if f in SYNONYMS), set())
 
 
-def expand(allergens: list[str]) -> set[str]:
+def expand(allergens: list[str]) -> frozenset[str]:
     """Turn what people say ("Nuts", "milk products", "penuts") into menu tags. When unsure this
     blocks too much, never too little. Words we can't place are kept as they are."""
+    return expand_text(",".join(allergens).lower())
+
+
+@lru_cache(maxsize=2000)  # a search asks this once per dish, and typo matching is slow
+def expand_text(allergens: str) -> frozenset[str]:
     out = set()
-    for raw in re.split(r"[,;/&+\n]| and ", ",".join(allergens).lower()):
+    for raw in re.split(r"[,;/&+\n]| and ", allergens):
         said = [
             w.removesuffix("s") for w in re.findall(r"[^\W_\u0900-\u097f]+|[\u0900-\u097f]+", raw)
         ]
@@ -57,7 +63,7 @@ def expand(allergens: list[str]) -> set[str]:
             out |= {" ".join(said)} if said else set()
         else:  # "peanut sesame": keep sesame too, so the user hears that menus don't label it
             out |= {w for w in rest if not get_close_matches(w, SYNONYMS, n=1, cutoff=0.8)}
-    return out
+    return frozenset(out)
 
 
 def untracked(allergens: list[str]) -> list[str]:

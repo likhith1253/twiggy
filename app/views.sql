@@ -21,7 +21,7 @@ FROM (
     FROM events
     WHERE kind = 'search' AND (data->>'found')::int = 0
 ) AS empty_searches
-WHERE looking_for IS NOT NULL
+WHERE looking_for !~ '[./:@<>]' AND length(looking_for) <= 40
 GROUP BY city, looking_for
 HAVING count(DISTINCT user_id) >= 3;
 
