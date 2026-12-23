@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg import DataError
 from starlette.routing import Route
 
-from . import groups, insights, mcp_server, oauth
+from . import genie, groups, insights, mcp_server, oauth
 from .api import router
 from .db import Rule
 
@@ -21,6 +21,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Twiggy Commerce API", lifespan=lifespan)
 app.include_router(router)
 app.include_router(oauth.router)
+app.include_router(genie.router)
 app.include_router(groups.router)
 app.include_router(insights.router)
 app.router.routes += oauth.routes

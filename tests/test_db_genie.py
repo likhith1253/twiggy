@@ -1,0 +1,365 @@
+"""Whole Genie turns over HTTP: a real server, the real MCP tools and database, a scripted model."""
+
+import asyncio
+import json
+import threading
+import time
+import uuid
+
+import httpx
+import pytest
+import uvicorn
+from fastapi import FastAPI
+from starlette.routing import Route
+
+from app import api, genie, llm, main, mcp_server, orders
+from app.db import Rule, tx
+
+DOSA = "D0001"  # R001, Bengaluru, ₹343, veg, no allergens
+
+
+@pytest.fixture(scope="module")
+def server(database):
+    app = FastAPI(lifespan=lambda _: mcp_server.mcp.run())
+    app.include_router(api.router)
+    app.include_router(genie.router)
+    app.router.routes.append(Route("/mcp", mcp_server.mcp))
+    app.add_exception_handler(Rule, main.refuse)
+    config = uvicorn.Config(app, port=0, log_level="warning")
+    running = uvicorn.Server(config)
+    thread = threading.Thread(target=running.run, daemon=True)
+    thread.start()
+    while not running.started:
+        time.sleep(0.05)
+    port = running.servers[0].sockets[0].getsockname()[1]
+    patch = pytest.MonkeyPatch()
+    patch.setenv("GENIE_MCP_URL", f"http://127.0.0.1:{port}/mcp")
+    yield f"http://127.0.0.1:{port}"
+    patch.undo()
+    running.should_exit = True
+    thread.join(10)
+
+
+class User:
+    """A logged-in person. say() returns the events, by type, of one chat message."""
+
+    def __init__(self, base, **profile):
+        body = {"name": "Asha", "password": "correct horse", "address": "12 MG Road", **profile}
+        body["email"] = f"{uuid.uuid4()}@example.com"
+        r = httpx.post(f"{base}/api/signup", json=body)
+        # The cookie is Secure, and a script doesn't treat plain http://127.0.0.1 as safe.
+        cookie = r.headers["set-cookie"].split(";")[0]
+        self.http = httpx.Client(base_url=base, headers={"Cookie": cookie}, timeout=60)
+
+    def say(self, message, **extra):
+        r = self.http.post("/api/chat", json={"message": message, **extra})
+        assert r.status_code == 200, r.text
+        self.events = [json.loads(x[6:]) for x in r.text.split("\n\n") if x]
+        return {e["type"]: e for e in self.events}
+
+    @property
+    def text(self):
+        return "".join(e["delta"] for e in self.events if e["type"] == "text")
+
+    def get(self, path):
+        return self.http.get(f"/api/{path}").json()
+
+
+@pytest.fixture
+def user(server):
+    return lambda **profile: User(server, **profile)
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """model(step, step, ...) scripts the model. A step is text, or a list of (tool, args).
+    Returns the list of (messages, tool names) the model was given."""
+    seen = []
+
+    def script(*steps):
+        steps = list(steps)
+
+        async def stream(messages, tools=None):
+            seen.append((json.loads(json.dumps(messages)), [t["function"]["name"] for t in tools]))
+            step = steps.pop(0) if len(steps) > 1 else steps[0]
+            if isinstance(step, Exception):
+                raise step
+            text = step if isinstance(step, str) else ""
+            calls = [
+                {
+                    "id": f"c{len(seen)}{i}",
+                    "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(args)},
+                }
+                for i, (name, args) in enumerate([] if text else step)
+            ]
+            if text:
+                yield {"type": "text", "delta": text}
+            yield {
+                "type": "final",
+                "text": text,
+                "tool_calls": calls,
+                "usage": {"input": 1, "output": 1},
+                "provider": "fake",
+                "model": "fake",
+            }
+
+        monkeypatch.setattr(llm, "stream", stream)
+        return seen
+
+    return script
+
+
+def add(quantity=1, **more):
+    return [("add_to_cart", {"dish_id": DOSA, "quantity": quantity, **more})]
+
+
+def test_search_add_preview_yes(user, model):
+    seen = model([("search_restaurants", {"query": "dosa"})], add(), "Added a dosa.")
+    me = user()
+    got = me.say("a mysore masala dosa under 400 please")
+    assert got["preview"]["preview"]["total"] == 343 == got["cart"]["cart"]["total"]
+    assert got["done"]["usage"] and me.get("orders") == []
+    # The price limit came from the user's words, not from the model.
+    start = next(e for e in me.events if e["type"] == "tool_start")
+    assert start["args"]["max_price"] == 400
+    # The model never hears of ordering, and never reads a restaurant's description.
+    assert set(seen[0][1]) == genie.SHOWN and "place_order" not in seen[0][1]
+    assert "description" not in str(seen[-1][0])
+    assert (
+        me.get("chat")["pending"]["confirmation_id"]
+        == (got["preview"]["preview"]["confirmation_id"])
+    )
+
+    calls = len(seen)
+    got = me.say("haan kar do")
+    assert got["order"]["order"]["total"] == 343 and len(seen) == calls
+    assert got["order"]["order"]["receipt"]["evidence"] == "human_tapped"
+    assert len(me.get("orders")) == 1 and me.get("chat")["pending"] is None
+    assert me.get("assistants") == []  # the token for the turn is gone
+
+
+def test_place_order_from_the_model_goes_nowhere(user, model):
+    model(add(), [("place_order", {"confirmation_id": "conf_x"})], "Done.")
+    me = user()
+    me.say("dosa please")
+    assert "place_order" not in [e.get("name") for e in me.events]
+    assert me.get("orders") == []
+
+
+def test_the_server_refuses_orders_from_genies_token(user, model, server):
+    me = user()
+    with tx() as conn:
+        row = conn.execute("SELECT * FROM users ORDER BY created_at DESC LIMIT 1").fetchone()
+    caller = genie.accounts.Caller(row, None, "", "session", "auto", None)
+    secret = genie.mint(caller)
+    orders.add_to_cart(caller, DOSA)
+    conf = orders.preview(caller)["confirmation_id"]
+
+    async def attempt():
+        url = f"{server}/mcp"
+        async with genie.Client(url, auth=genie.BearerAuth(secret)) as client:
+            return await client.call_tool("place_order", {"confirmation_id": conf})
+
+    result = asyncio.run(attempt())
+    assert result.is_error and "NOT_ALLOWED" in result.content[0].text
+    assert me.get("orders") == []
+    genie.forget(secret)
+
+
+def test_yes_but_is_not_a_yes_and_changes_the_preview(user, model):
+    model(add(), "Added.", add(2, mode="set"), "Now two.")
+    me = user()
+    me.say("dosa please")
+    got = me.say("yes but make it two")
+    assert "order" not in got and got["preview"]["preview"]["total"] == 686
+    assert me.get("orders") == []
+    me.say("yes")
+    assert me.get("orders")[0]["total"] == 686
+
+
+def test_no_clears_the_preview(user, model):
+    model(add(), "Added.", "Hello.")
+    me = user()
+    me.say("dosa please")
+    me.say("nahi")
+    assert me.get("chat")["pending"] is None and me.get("cart")["total"] == 343
+    me.say("yes")  # nothing is waiting, so this is only a word for the model
+    assert me.get("orders") == []
+
+
+def test_large_order_needs_two_yeses(user, model):
+    model(add(6), "Added.")
+    me = user()
+    first = me.say("6 dosas")["preview"]["preview"]["confirmation_id"]
+    got = me.say("yes", confirmation_id=first)
+    assert "order" not in got and me.get("orders") == []
+    second = got["preview"]["preview"]["confirmation_id"]
+    # A late second tap on the first card is not the second yes.
+    assert second != first and "order" not in me.say("yes", confirmation_id=first)
+    assert me.get("orders") == []
+    me.say("yes")
+    me.say("yes")
+    assert [o["total"] for o in me.get("orders")] == [2058]
+
+
+def test_a_yes_never_confirms_a_changed_cart(user, model):
+    model(add(), "Added.")
+    me = user()
+    me.say("dosa please")
+    me.http.post("/api/cart", json={"dish_id": DOSA})
+    got = me.say("yes")
+    assert "order" not in got and got["preview"]["preview"]["total"] == 686
+
+
+def test_a_question_and_a_preview_never_wait_together(user, model):
+    model(add(), "Added a dosa. Want a dessert too?", "It is mild. Shall I find a dessert?", "Ok.")
+    me = user()
+    me.say("dosa please")
+    assert "dessert" not in me.text and me.text.count("?") == 1
+    assert "preview" not in me.say("is it spicy")
+    me.say("yes")
+    assert me.get("orders") == []
+
+
+def test_preview_returns_after_a_plain_answer(user, model):
+    model(add(), "Added.", "It is quite spicy.")
+    me = user()
+    me.say("dosa please")
+    assert "preview" in me.say("is it spicy")
+    me.say("yes")
+    assert len(me.get("orders")) == 1
+
+
+def test_an_old_preview_does_not_survive_an_error(user, model):
+    model(add(), "Added.", llm.LLMError("busy"), "Hello.")
+    me = user()
+    me.say("dosa please")
+    assert me.say("find me a dessert")["error"]["message"] == "busy"
+    me.say("ok")
+    assert me.get("orders") == []
+
+
+def test_asks_one_question_then_acts(user, model):
+    seen = model("Which one?", add(), "Added.")
+    me = user()
+    got = me.say("make it two")
+    assert not seen and "tool_start" not in got and me.text.count("?") == 1
+    me.say("something nice")  # vague again, but we already asked, so the model decides
+    assert len(seen) == 1 and "don't ask another" in seen[0][0][0]["content"]
+
+
+def test_checkout_of_a_cart_filled_elsewhere(user, model):
+    model([("preview_order", {})])
+    me = user()
+    me.http.post("/api/cart", json={"dish_id": DOSA})
+    assert me.say("checkout please")["preview"]["preview"]["total"] == 343
+    me.say("ok order it")
+    assert len(me.get("orders")) == 1
+
+
+def test_allergy_is_saved_and_enforced(user, model):
+    with tx() as conn:
+        soy = conn.execute(
+            "SELECT d.id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id"
+            " WHERE is_open AND city = 'Bengaluru' AND 'soy' = ANY(allergens) LIMIT 1"
+        ).fetchone()["id"]
+    model([("add_to_cart", {"dish_id": soy})], "That one has soy.")
+    me = user(allergens=["egg"])
+    got = me.say("chinese food, I am allergic to soy")
+    assert not got["tool_end"]["ok"] and "NOT_SAFE" in got["tool_end"]["summary"]
+    assert me.get("me")["allergens"] == ["egg", "soy"] and me.get("cart")["items"] == []
+
+
+def test_the_model_cannot_empty_the_cart_unasked(user, model):
+    with tx() as conn:
+        other = conn.execute(
+            "SELECT d.id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id"
+            " WHERE is_open AND city = 'Bengaluru' AND r.id <> 'R001' LIMIT 1"
+        ).fetchone()["id"]
+    switch = [("add_to_cart", {"dish_id": other, "replace_cart": True})]
+    model(switch, "That empties your cart. Go ahead?", switch, "Switched.")
+    me = user()
+    me.http.post("/api/cart", json={"dish_id": DOSA})
+    me.say("add a biryani")
+    assert me.get("cart")["items"][0]["dish_id"] == DOSA
+    me.say("yes")
+    assert me.get("cart")["items"][0]["dish_id"] == other and me.get("orders") == []
+
+
+def test_stops_after_the_step_limit(user, model):
+    seen = model([("view_cart", {})])
+    me = user()
+    me.say("show my cart")
+    assert len(seen) == genie.MAX_STEPS and "couldn't finish" in me.text
+
+
+def test_bad_arguments_and_unknown_tools_are_reported_back(user, model):
+    seen = model([("fly", {}), ("get_menu", {"restaurant_id": "R999"})], "Sorry.")
+    user().say("menu please")
+    results = [m["content"] for m in seen[-1][0] if m["role"] == "tool"]
+    assert results[0].startswith("UNKNOWN_TOOL") and "NOT_FOUND" in results[1]
+
+
+def test_no_key_gives_an_error_event(user, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    me = user()
+    got = me.say("a dosa please")
+    assert "can't chat" in got["error"]["message"] and me.events[-1]["type"] == "done"
+
+
+def test_users_do_not_share_anything(user, model):
+    model(add(), "Added.")
+    one, two = user(), user()
+    mine = one.say("dosa please")["preview"]["preview"]["confirmation_id"]
+    assert two.get("chat") == {"messages": [], "pending": None}
+    assert two.get("cart")["items"] == []
+    got = two.say("yes", confirmation_id=mine)
+    assert "order" not in got and one.get("orders") == two.get("orders") == []
+
+
+def test_closing_the_tab_does_not_stop_the_turn(user, model, monkeypatch):
+    model(add(), "Added.")
+    fake = llm.stream
+
+    async def slow(messages, tools=None):
+        await asyncio.sleep(0.3)
+        async for event in fake(messages, tools):
+            yield event
+
+    monkeypatch.setattr(llm, "stream", slow)
+    me = user()
+    with me.http.stream("POST", "/api/chat", json={"message": "dosa please"}):
+        pass
+    busy = me.http.post("/api/chat", json={"message": "hello?"})
+    assert busy.status_code == 409 and busy.json()["code"] == "BUSY"
+    assert me.http.delete("/api/chat").status_code == 409
+    for _ in range(100):
+        if me.get("chat")["pending"]:
+            break
+        time.sleep(0.1)
+    assert me.get("chat")["pending"]["total"] == 343 and me.get("orders") == []
+
+
+def test_history_can_be_read_and_cleared(user, model):
+    model(add(), "Added.")
+    me = user()
+    me.say("dosa please")
+    first, second = me.get("chat")["messages"]
+    assert first == {"role": "user", "text": "dosa please", "tools": []}
+    assert second["tools"] == [
+        {"name": "add_to_cart", "ok": True, "summary": "1 in the cart, ₹343"}
+    ]
+    assert me.http.delete("/api/chat").json() == {"ok": True}
+    assert me.get("chat") == {"messages": [], "pending": None}
+
+
+def test_an_order_placed_outside_the_chat_is_not_waiting(user, model):
+    model(add(), "Added.")
+    me = user()
+    conf = me.say("dosa please")["preview"]["preview"]["confirmation_id"]
+    me.http.post("/api/orders", json={"confirmation_id": conf})
+    assert me.get("chat")["pending"] is None
+    me.say("yes")
+    assert len(me.get("orders")) == 1

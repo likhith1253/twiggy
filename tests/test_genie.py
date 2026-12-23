@@ -1,0 +1,280 @@
+"""Genie's plain-code decisions and the provider fallback. No database and no real model."""
+
+import asyncio
+import functools
+import json
+
+import httpx
+import pytest
+
+from app import genie, llm
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "yes",
+        "Yes!",
+        "yes please",
+        "yeah go ahead",
+        "ok",
+        "ok order it",
+        "okay place the order now",
+        "Confirm",
+        "I confirm",
+        "sure, do it",
+        "haan",
+        "ha",
+        "haan ji",
+        "haan bhai kar do",
+        "theek hai",
+        "thik hai kar do na",
+        "order kar do please",
+        "mangwa do",
+        "bilkul",
+        "हाँ, कर दो",
+        "ठीक है",
+        "👍",
+    ],
+)
+def test_clear_yes(text):
+    assert genie.is_yes(text) and not genie.is_no(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "yes but make it two",
+        "yes?",
+        "yes, and add a dessert",
+        "yes no",
+        "ok wait",
+        "ok thanks",
+        "haan do",  # "yes, two" as much as "yes, give"
+        "haan lekin kam teekha",
+        "order na karo",
+        "theek nahi hai",
+        "is it spicy",
+        "haha",
+        "thanks",
+        "please",
+        "good",
+        "order two",
+        "don't order it",
+        "yes cancel",
+        "",
+    ],
+)
+def test_not_a_yes(text):
+    assert not genie.is_yes(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["no", "No thanks", "nahi", "nahi bhai", "mat karo", "order mat karo", "don't order it"]
+    + ["cancel", "cancel it please", "rehne do", "not now", "नहीं", "order na karo"],
+)
+def test_clear_no(text):
+    assert genie.is_no(text)
+
+
+@pytest.mark.parametrize("text", ["no onion please", "not that one", "nahi, dosa chahiye", "yes"])
+def test_not_a_no(text):
+    assert not genie.is_no(text)
+
+
+@pytest.mark.parametrize(
+    "text, cart_is_empty, expected",
+    [
+        ("make it two", True, "ask_dish"),
+        ("make it 2 please", True, "ask_dish"),
+        ("isko do kar do", True, "ask_dish"),
+        ("one more", True, "ask_dish"),
+        ("make it two", False, None),
+        ("something nice", True, "ask_mood"),
+        ("Something nice!", False, "ask_mood"),
+        ("I'm hungry", True, "ask_mood"),
+        ("kuch acha mangwao", True, "ask_mood"),
+        ("mujhe bhook lagi hai", True, "ask_mood"),
+        ("get me a light jain lunch", True, None),
+        ("something spicy", True, None),
+        ("something under 200", True, None),
+        ("kuch teekha 300 ke andar", True, None),
+        ("the usual", True, None),
+        ("a dessert under 150", True, None),
+        ("chicken biryani for two", True, None),
+        ("two masala dosas", True, None),
+        ("order from Spice House 7, whatever they recommend", True, None),
+        ("hi", True, None),
+        ("where is my order", True, None),
+    ],
+)
+def test_ask_or_act(text, cart_is_empty, expected):
+    assert genie.question(text, cart_is_empty) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (
+            "order something spicy under 300 that arrives in 30 minutes",
+            {"max_price": 300, "max_eta_minutes": 30},
+        ),
+        ("below ₹1,200", {"max_price": 1200}),
+        ("₹250 ke andar kuch", {"max_price": 250}),
+        ("within 100 minutes", {"max_eta_minutes": 100}),
+        ("order 10 paneer biryanis", {}),
+        ("Spice House 7", {}),
+    ],
+)
+def test_limits(text, expected):
+    assert genie.limits(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text, mine, avoid",
+    [
+        ("chinese food, I am allergic to soy", ["soy"], []),
+        ("I'm allergic to soy, milk and tree nuts, but I want cheese", None, []),
+        ("allergic to mushrooms", ["mushrooms"], []),
+        ("mujhe peanut se allergy hai", ["peanut"], []),
+        ("I have a tree nut allergy", ["tree nut"], []),
+        ("I'm not allergic to nuts", [], []),
+        ("what about my allergies", [], []),
+        ("my friend is allergic to eggs", [], ["eggs"]),
+        ("something spicy, no peanuts, I am vegetarian", [], ["peanuts"]),
+        ("jain food, gluten free", [], ["gluten"]),
+        ("dinner without dairy under 350", [], ["dairy"]),
+        ("no, nuts are fine", [], []),
+        ("no paneer", [], []),
+        ("feel free to choose", [], []),
+    ],
+)
+def test_allergies(text, mine, avoid):
+    if mine is None:
+        mine = ["soy", "milk", "tree nuts"]
+    assert genie.allergies(text) == (mine, avoid)
+
+
+def test_foods_to_leave_out_never_reach_the_model():
+    dish = {
+        "dish_id": "D1",
+        "name": "Chikki",
+        "price": 90,
+        "veg_type": "veg",
+        "jain_friendly": True,
+        "spice_level": 0,
+        "eta_minutes": 20,
+        "rating": 4.0,
+        "allergens": ["peanut"],
+    }
+    menu = {"dishes": [dish, {**dish, "dish_id": "D2", "allergens": []}]}
+    assert [d[:2] for d in genie.shorten(menu, ["peanuts"])["dishes"]] == ["D2"]
+
+
+# ---------- providers ----------
+
+
+async def collect(**kwargs):
+    return [e async for e in llm.stream([{"role": "user", "content": "hi"}], **kwargs)]
+
+
+def sse(*chunks):
+    return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+
+
+def piece(**delta):
+    return {"choices": [{"delta": delta}]}
+
+
+@pytest.fixture
+def providers(monkeypatch):
+    """providers({"gemini": reply, "groq": reply}) fakes both and returns the requests they got."""
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+    monkeypatch.delenv("LLM_PROVIDERS", raising=False)
+
+    def setup(replies):
+        seen = []
+
+        def handle(request):
+            name = "groq" if "groq" in request.url.host else "gemini"
+            seen.append((name, json.loads(request.content)))
+            reply = replies[name]
+            if isinstance(reply, list):
+                reply = reply.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        fake = functools.partial(httpx.AsyncClient, transport=httpx.MockTransport(handle))
+        monkeypatch.setattr(llm.httpx, "AsyncClient", fake)
+        return seen
+
+    return setup
+
+
+GOOD = sse(piece(content="Hel"), piece(content="lo"), {"usage": {"prompt_tokens": 7}})
+
+
+def test_no_key_is_a_clear_error(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    with pytest.raises(llm.LLMError, match="can't chat"):
+        asyncio.run(collect())
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.Response(429),
+        httpx.Response(503),
+        httpx.ReadTimeout("slow"),
+        httpx.Response(200, text='data: {"choices": []}\n\n'),  # cut off before anything came
+    ],
+)
+def test_falls_back_before_any_text(providers, failure):
+    seen = providers({"gemini": failure, "groq": httpx.Response(200, text=GOOD)})
+    events = asyncio.run(collect())
+    assert [s[0] for s in seen] == ["gemini", "groq"]
+    assert [e["delta"] for e in events[:-1]] == ["Hel", "lo"]
+    assert events[-1]["provider"] == "groq" and events[-1]["usage"]["input"] == 7
+
+
+def test_no_fallback_after_text_was_sent(providers):
+    cut = httpx.Response(200, text=f"data: {json.dumps(piece(content='Hel'))}\n\n")
+    seen = providers({"gemini": cut, "groq": httpx.Response(200, text=GOOD)})
+    with pytest.raises(llm.LLMError, match="half way"):
+        asyncio.run(collect())
+    assert len(seen) == 1
+
+
+def test_waits_once_for_a_short_rate_limit(providers):
+    busy = httpx.Response(429, headers={"retry-after": "0.01"})
+    seen = providers({"gemini": httpx.Response(500), "groq": [busy, busy]})
+    with pytest.raises(llm.LLMError, match="busy"):
+        asyncio.run(collect())
+    assert len(seen) == 4
+
+
+def test_tool_calls_are_put_together_and_signatures_go_only_to_gemini(providers):
+    signed = {"google": {"thought_signature": "abc"}}
+
+    def call(**parts):
+        return piece(tool_calls=[parts])
+
+    text = sse(
+        call(index=0, id="a", function={"name": "view", "arguments": '{"x"'}, extra_content=signed),
+        call(index=0, function={"arguments": ": 1}"}),
+        call(index=1, id="b", function={"name": "menu", "arguments": "{}"}),
+    )
+    providers({"gemini": httpx.Response(200, text=text)})
+    calls = asyncio.run(collect())[-1]["tool_calls"]
+    assert [c["function"]["name"] for c in calls] == ["view", "menu"]
+    assert json.loads(calls[0]["function"]["arguments"]) == {"x": 1}
+
+    message = [{"role": "assistant", "content": None, "tool_calls": calls}]
+    for_gemini, for_groq = (llm.adapt(message, p)[0]["tool_calls"] for p in ("gemini", "groq"))
+    assert for_gemini[0]["extra_content"] == signed
+    assert for_gemini[1]["extra_content"] == llm.NO_SIGNATURE
+    assert not any("extra_content" in c for c in for_groq)
