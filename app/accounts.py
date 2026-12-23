@@ -3,11 +3,13 @@ import hmac
 import secrets
 from dataclasses import dataclass
 from datetime import timedelta
+from threading import BoundedSemaphore
 
 from .db import Rule, digest, log, tx
 from .policy import DIETS
 
 SCRYPT = {"n": 2**14, "r": 8, "p": 1}
+HASHING = BoundedSemaphore(4)  # each hash needs 16 MB, and the free server has 512
 CITY_ALIASES = {
     "bangalore": "bengaluru",
     "bombay": "mumbai",
@@ -33,15 +35,19 @@ class Caller:
         return self.user["id"]
 
 
+def scrypt(password: str, salt: bytes) -> bytes:
+    with HASHING:
+        return hashlib.scrypt(password.encode(), salt=salt, **SCRYPT)
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    return f"{salt.hex()}${hashlib.scrypt(password.encode(), salt=salt, **SCRYPT).hex()}"
+    return f"{salt.hex()}${scrypt(password, salt).hex()}"
 
 
 def check_password(password: str, stored: str) -> bool:
     salt, want = stored.split("$")
-    got = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), **SCRYPT)
-    return hmac.compare_digest(got, bytes.fromhex(want))
+    return hmac.compare_digest(scrypt(password, bytes.fromhex(salt)), bytes.fromhex(want))
 
 
 DUMMY_HASH = hash_password("no such user")
@@ -93,10 +99,15 @@ def create_user(
     return user
 
 
-def update_profile(caller: Caller, changes: dict) -> dict:
+def update_profile(caller: Caller, changes: dict, new_allergens: tuple | list = ()) -> dict:
     """changes may hold name, diet, allergens, city, address, budget."""
     with tx() as conn:
-        user = {**caller.user, **changes}
+        # Read under a lock, or two saves at once could undo each other and lose an allergy.
+        saved = conn.execute(
+            "SELECT * FROM users WHERE id = %s FOR NO KEY UPDATE", (caller.id,)
+        ).fetchone()
+        user = {**saved, **changes}
+        user["allergens"] = [*user["allergens"], *new_allergens]
         if user["diet"] not in DIETS:
             raise Rule("BAD_DIET", f"diet must be one of {', '.join(DIETS)}")
         place = city_centre(conn, user["city"])

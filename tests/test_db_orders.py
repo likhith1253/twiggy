@@ -1,9 +1,11 @@
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from app import catalog, orders
+from app.accounts import update_profile
 from app.db import Rule, tx
 
 DOSA = "D0001"  # R001, ₹343, veg, no allergens
@@ -160,3 +162,56 @@ def test_status_moves_forward_and_cancel_closes(make, at_speed):
     orders.add_to_cart(user, DOSA)
     late = orders.place(user, orders.preview(user)["confirmation_id"])["order"]["order_id"]
     refused("TOO_LATE", orders.cancel, user, late)
+
+
+def wait_for_lock(user_id, start, meanwhile):
+    """Run start() while someone else holds the cart, do meanwhile(), then let it go on."""
+    with ThreadPoolExecutor() as pool:
+        with tx() as conn:
+            conn.execute("SELECT 1 FROM carts WHERE user_id = %s FOR UPDATE", (user_id,))
+            conn.execute("SELECT 1 FROM users WHERE id = %s FOR NO KEY UPDATE", (user_id,))
+            waiting = pool.submit(start)
+            time.sleep(0.5)
+            meanwhile(conn)
+        return waiting.result(timeout=10)
+
+
+def test_an_allergy_saved_while_the_order_waits_counts(make):
+    me = make()
+    orders.add_to_cart(me, "D0003")  # tree nuts and gluten
+    conf = orders.preview(me)["confirmation_id"]
+    save = "UPDATE users SET allergens = %s WHERE id = %s"
+    with pytest.raises(Rule) as r:
+        wait_for_lock(
+            me.id, lambda: orders.place(me, conf), lambda c: c.execute(save, (["nuts"], me.id))
+        )
+    assert r.value.code == "NOT_SAFE"
+
+
+def test_two_profile_saves_keep_both_changes(make):
+    for _ in range(10):
+        me = make()
+        with ThreadPoolExecutor() as pool:
+            pool.submit(update_profile, me, {"budget": 600})
+            pool.submit(update_profile, me, {}, new_allergens=["peanut"])
+        with tx() as conn:
+            user = conn.execute("SELECT * FROM users WHERE id = %s", (me.id,)).fetchone()
+        assert (user["budget"], user["allergens"]) == (600, ["peanut"])
+
+
+def test_a_cancelled_order_does_not_look_placed(make):
+    me = make()
+    orders.add_to_cart(me, "D0001")
+    conf = orders.preview(me)["confirmation_id"]
+    orders.cancel(me, orders.place(me, conf)["order"]["order_id"])
+    with pytest.raises(Rule) as r:
+        orders.place(me, conf)
+    assert r.value.code == "CANCELLED"
+
+
+def test_no_more_than_fifty_of_one_dish(make):
+    me = make()
+    orders.add_to_cart(me, "D0001", 30)
+    with pytest.raises(Rule) as r:
+        orders.add_to_cart(me, "D0001", 30)
+    assert r.value.code == "BAD_QUANTITY"

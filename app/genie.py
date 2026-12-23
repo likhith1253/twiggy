@@ -99,6 +99,10 @@ SAY = {  # every line that code says itself, in English and Hinglish
         "There's nothing waiting for a yes right now.",
         "Abhi confirm karne ke liye kuch nahi hai.",
     ),
+    "ask_allergy": (
+        "Which food are you allergic to? I'll save it before we order.",
+        "Aapko kis cheez se allergy hai? Main pehle use save kar leta hoon.",
+    ),
     "allergy": (
         "I've saved {foods} to your allergies, so dishes that list it are blocked.",
         "{foods} aapki allergies mein save kar diya, aisi dishes ab block rahengi.",
@@ -123,7 +127,7 @@ YES = (
 YES_EXTRA = "please|pls|plz|it|this|that|now|bhai|yaar|abhi|jaldi|correct|perfect|good|great|right"
 NO = (
     "no|nope|nah|nahi|nahin|nai|na|mat|mat karo|cancel|dont|do not|stop|not now|never mind"
-    "|nevermind|rehne do|rahne do|leave it|नहीं|मत"
+    "|nevermind|rehne do|rahne do|leave it|nahi chahiye|nahin chahiye|नहीं|नही|नहीं चाहिए|मत|मत करो|रहने दो"
 )
 NO_EXTRA = "please|pls|it|this|that|bhai|yaar|abhi|thanks|thank you|order|place|the|karo|kar"
 
@@ -169,7 +173,9 @@ def only(text: str, needed: str, extra: str) -> bool:
 
 
 def is_yes(text: str) -> bool:
-    return "?" not in text and only(text, YES, YES_EXTRA)
+    # Any other symbol, such as 👎 or ❌, may turn the yes around.
+    clear = re.fullmatch(r"[a-zA-Z\u0900-\u097f\s.,!'’👍🙏\ufe0f\U0001f3fb-\U0001f3ff]+", text)
+    return bool(clear) and "ha ha" not in plain(text) and only(text, YES, YES_EXTRA)
 
 
 def is_no(text: str) -> bool:
@@ -216,7 +222,7 @@ def foods(text: str, trust_first: bool = False) -> list[str]:
     """The allergens a list starts with: "soy, milk and nuts, but I want rice" gives three."""
     found = []
     first_sentence = re.split(r"[.;!?\n]", text)[0]
-    for part in re.split(r",|&| and | or | aur | ya ", first_sentence):
+    for part in re.split(r",|&| and | or | aur | ya | और | या ", first_sentence):
         words = re.sub(r"^(?:any|all|both|to|the) ", "", part.strip()).split()
         match = [" ".join(words[:n]) for n in (2, 1) if known_food(" ".join(words[:n]))]
         if not match and trust_first and not found and words:
@@ -229,27 +235,67 @@ def foods(text: str, trust_first: bool = False) -> list[str]:
     return found
 
 
-OTHERS = r"\b(?:he|she|they|friend|wife|husband|son|daughter|mom|mother|dad|father|guest|kid)s?\b"
+OTHERS = (
+    r"\b(?:he|she|they|friend|wife|husband|son|daughter|mom|mother|dad|father|brother|sister|baby"
+    r"|guest|kid|child|children|colleague|girlfriend|boyfriend|roommate)s?\b"
+)
+ME = r"\b(?:i|im|i'm|i've|we|mujhe|mujhko|main|hum|humein)\b|मुझे|हमें"
+ALLERGIC = r"(?:\ballerg(?:ic|y|ies)\b|\bintoleran(?:t|ce)\b|एलर्जी)"
+DENIED = (
+    r"(?:(?:\bnot|n't|\blonger|\bam i|\bwithout|\bkoi)(?: (?:have|has|got|an|any|food|known))*"
+    r"|\bno(?: \w+)?)\s*$"
+)
+NOT_FOOD = set("a an my our any food have has had with of the about severe bad mild some i".split())
+
+
+def food_before(text: str) -> list[str]:
+    """The foods right before the word allergy: "peanut and soy allergy" gives two."""
+    parts = re.split(r",|&| and | aur | और ", re.sub(r"\s(?:se|ki|ka|से|की|का)\s*$", "", text))
+    last = parts[-1].split()
+    found = [" ".join(last[-n:]) for n in (2, 1) if known_food(" ".join(last[-n:]))][:1]
+    if not found and last and last[-1] not in NOT_FOOD:
+        found = last[-1:]  # not on any menu label, but dish names can still be checked
+    for part in reversed(parts[:-1]):
+        food = " ".join(w for w in part.split() if w not in NOT_FOOD)
+        if not known_food(food):
+            break
+        found.insert(0, food)
+    return found
 
 
 def allergies(text: str) -> tuple[list[str], list[str]]:
     """(foods the user is allergic to, foods to leave out this time)"""
-    text = text.lower().replace("’", "'")
     mine, avoid = [], []
-    for m in re.finditer(r"\ballergic to (.+)", text):
-        if not re.search(r"(?:\bnot|n't|longer|\bam i)\s*$", text[: m.start()]):
-            mine += foods(m[1], trust_first=True)
-    if not re.search(r"\b(?:no|not|nahi|don't|dont|without)\b", text):
-        near = re.findall(r"\b((?:tree )?\w+) (?:allergy|allergies|(?:se|ki|ka) allerg)", text)
-        mine += [f for f in near if known_food(f)]
-    for m in re.finditer(r"\b(?:no|without|avoid|bina) (.+)", text):
-        avoid += foods(m[1])
-    avoid += [f for f in re.findall(r"\b(\w+)[- ]free\b", text) if known_food(f)]
-    if re.search(OTHERS, text):
-        mine, avoid = [], mine + avoid
+    for clause in re.split(r"[.;!?\n।]", text.lower().replace("’", "'")):
+        found = []
+        if m := re.search(ALLERGIC, clause):
+            before, after = clause[: m.start()], clause[m.end() :]
+            if not re.search(DENIED, before) and not re.match(r"\s*(?:nahi|nahin|नहीं)", after):
+                to = re.match(r"\s*(?:to\b|:)\s*(.+)", after)
+                found = foods(to[1], trust_first=True) if to else food_before(before.strip())
+        for m in re.finditer(r"\b(?:can't|cant|cannot|can not) (?:eat|have|take) (.+)", clause):
+            found += foods(m[1])
+        if re.search(r"\bco?eliac\b", clause) and "gluten" not in expand(found):
+            found.append("gluten")
+        # "My brother is allergic to egg" is not about the user. "My wife and I are" is.
+        said = re.split(ALLERGIC, clause)[0]
+        if re.search(OTHERS, said) and not re.search(ME, said):
+            avoid += found
+        else:
+            mine += found
+        for m in re.finditer(r"\b(?:no|without|avoid|bina) (.+)", clause):
+            avoid += foods(m[1])
+        avoid += [f for f in re.findall(r"\b(\w+)[- ]free\b", clause) if known_food(f)]
     # "No paneer" is about the dish, not about every dish with milk in it.
     dishes = ("paneer", "cheese", "butter", "cream", "ghee", "curd", "bread", "tofu", "mayo")
-    return mine, [f for f in avoid if f not in dishes]
+    return mine, [f for f in avoid if f not in dishes and f not in mine]
+
+
+def unclear_allergy(text: str) -> bool:
+    """They say they have an allergy, but we didn't catch to what. Too important to guess."""
+    text = text.lower().replace("’", "'")
+    m = re.search(ALLERGIC, text)
+    return bool(m and re.search(ME, text[: m.start()]) and not re.search(DENIED, text[: m.start()]))
 
 
 # ---------- the conversation in the database ----------
@@ -401,16 +447,18 @@ async def answer(turn: Turn, shown: str | None) -> None:
     request = f"{before}. {turn.message}" if asked_before else turn.message
     turn.limits = limits(request)
     mine, turn.avoid = allergies(request)
+    if turn.last.get("text") in SAY["ask_allergy"]:
+        mine += [f for f in foods(turn.message.lower(), trust_first=True) if f not in mine]
     known = expand(turn.caller.user["allergens"])
     if new := [f for f in mine if not expand([f]) <= known]:
-        all_foods = [*turn.caller.user["allergens"], *new]
-        user = await run_in_threadpool(
-            accounts.update_profile, turn.caller, {"allergens": all_foods}
-        )
+        user = await run_in_threadpool(accounts.update_profile, turn.caller, {}, new_allergens=new)
         turn.caller = replace(turn.caller, user=user)
         turn.say("allergy", foods=", ".join(new))
         turn.write("\n\n")
 
+    if not (mine or turn.avoid or asked_before) and unclear_allergy(turn.message):
+        turn.asked = True
+        return turn.say("ask_allergy")
     if not asked_before and (line := question(turn.message, not cart["items"])):
         turn.asked = True
         return turn.say(line)

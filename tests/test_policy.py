@@ -49,6 +49,8 @@ def test_untracked_allergens_are_reported():
         ("egg", "egg white|eggs allergy|anda|Eggs"),
         ("shellfish", "shellfishes|jhinga|squid|Shell Fish|prawns|crabs|Crustaceans"),
         ("soy", "soya bean|soy sauce|tofu|soybeans"),
+        ("dairy", "दूध|khoya"),
+        ("peanut", "मूंगफली|singdana"),
     ],
 )
 def test_everyday_words_for_allergens(tag, said):
@@ -60,4 +62,5 @@ def test_words_that_are_not_allergens():
     assert expand(["none", "", "No allergies"]) == set()
     assert expand(["milk, penuts and sesame"]) == {"dairy", "peanut", "sesame"}
     assert expand(["nut free"]) == {"peanut", "tree_nut"}
-    assert expand(["sesame", "Mustard seeds", "chicken"]) == {"sesame", "mustard seed", "chicken"}
+    assert expand(["sesame", "Mustard seeds", "chicken"]) == {"sesame", "mustard", "chicken"}
+    assert expand(["peanut sesame"]) == {"peanut", "sesame"}

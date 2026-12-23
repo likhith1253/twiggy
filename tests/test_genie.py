@@ -148,6 +148,20 @@ def test_limits(text, expected):
         ("no, nuts are fine", [], []),
         ("no paneer", [], []),
         ("feel free to choose", [], []),
+        ("I have a peanut allergy, so no nuts please", ["peanut"], ["nuts"]),
+        ("I have an allergy to peanuts", ["peanuts"], []),
+        ("I'm allergic to peanuts. Dinner for my wife and me", ["peanuts"], []),
+        ("my wife and I are allergic to eggs", ["eggs"], []),
+        ("my brother is allergic to egg", [], ["egg"]),
+        ("allergy: peanuts", ["peanuts"], []),
+        ("peanut allergy here, not too spicy", ["peanut"], []),
+        ("I love paneer and have a sesame allergy", ["sesame"], []),
+        ("milk and soy allergy", ["milk", "soy"], []),
+        ("i can't eat gluten, celiac", ["gluten", "celiac"], []),
+        ("not spicy peanut allergy", ["peanut"], []),
+        ("मुझे दूध से एलर्जी है", ["दूध"], []),
+        ("no allergies", [], []),
+        ("mujhe koi allergy nahi hai", [], []),
     ],
 )
 def test_allergies(text, mine, avoid):
@@ -278,3 +292,14 @@ def test_tool_calls_are_put_together_and_signatures_go_only_to_gemini(providers)
     assert for_gemini[0]["extra_content"] == signed
     assert for_gemini[1]["extra_content"] == llm.NO_SIGNATURE
     assert not any("extra_content" in c for c in for_groq)
+
+
+@pytest.mark.parametrize("text", ["yes 👎", "ok ❌", "haan 🚫", "ha ha", "ok？", "हाँ ❌", "yes?"])
+def test_a_doubtful_yes_is_not_a_yes(text):
+    assert not genie.is_yes(text)
+
+
+def test_an_allergy_without_a_food_is_asked_about():
+    assert genie.unclear_allergy("I have an allergy, get me dinner")
+    assert not genie.unclear_allergy("I don't have any allergies")
+    assert not genie.unclear_allergy("what about my allergies")

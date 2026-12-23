@@ -2,7 +2,7 @@ import asyncio
 import json
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, BeforeValidator, Field
@@ -180,8 +180,8 @@ def disconnect_assistant(token_id: str, caller: Session):
 @router.get("/search")
 def search(
     caller: Anyone,
-    query: str = "",
-    cuisine: str | None = None,
+    query: Annotated[str, Query(max_length=200)] = "",
+    cuisine: Annotated[str | None, Query(max_length=200)] = None,
     veg_only: bool = False,
     max_price: int | None = None,
     min_rating: float | None = None,

@@ -9,21 +9,22 @@ TAGS = {"dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"}
 # What people say, and the menu tags it means. "fish" is not a menu tag, see untracked().
 MEANS = {
     "dairy": "milk lactose cheese paneer butter ghee curd dahi yogurt yoghurt cream casein whey"
-    " doodh malai buttermilk",
-    "gluten": "wheat maida atta flour bread semolina rava suji barley rye celiac coeliac",
-    "peanut": "groundnut moongphali mungfali peanutbutter",
+    " doodh malai buttermilk khoya mawa दूध दही घी पनीर मक्खन मलाई",
+    "gluten": "wheat maida atta flour bread semolina rava suji sooji barley rye celiac coeliac गेहूं मैदा आटा सूजी",
+    "peanut": "groundnut moongphali mungfali singdana peanutbutter मूंगफली",
     "tree_nut": "treenut cashew cashewnut kaju almond badam walnut akhrot pistachio pista"
-    " hazelnut pecan macadamia almondmilk",
-    "egg": "anda eggwhite eggyolk mayonnaise mayo",
-    "shellfish": "prawn shrimp crab lobster crustacean jhinga squid oyster clam mussel scallop",
-    "soy": "soya soybean soyabean soymilk soyamilk tofu edamame",
-    "fish": "machli machhli salmon tuna",
+    " hazelnut pecan macadamia almondmilk dryfruit काजू बादाम अखरोट पिस्ता",
+    "egg": "anda eggwhite eggyolk mayonnaise mayo अंडा अंडे",
+    "shellfish": "prawn shrimp crab lobster crustacean jhinga squid oyster clam mussel scallop झींगा",
+    "soy": "soya soybean soyabean soymilk soyamilk tofu edamame सोया",
+    "fish": "machli machhli salmon tuna मछली",
 }
 SYNONYMS = {word: {tag} for tag, words in MEANS.items() for word in [tag, *words.split()]}
 SYNONYMS |= {"nut": {"peanut", "tree_nut"}, "seafood": {"shellfish", "fish"}}
 FILLER = set(
     "allergy allergic allergen allergie free no none nil na nothing to any all and or of the"
-    " product item food protein intolerance intolerant sensitivity sensitive disease".split()
+    " product item food protein intolerance intolerant sensitivity sensitive disease"
+    " sauce bean seed white yolk powder oil solid".split()
 )
 
 
@@ -39,7 +40,9 @@ def expand(allergens: list[str]) -> set[str]:
     blocks too much, never too little. Words we can't place are kept as they are."""
     out = set()
     for raw in re.split(r"[,;/&+\n]| and ", ",".join(allergens).lower()):
-        said = [w.removesuffix("s") for w in re.findall(r"[^\W_]+", raw)]
+        said = [
+            w.removesuffix("s") for w in re.findall(r"[^\W_\u0900-\u097f]+|[\u0900-\u097f]+", raw)
+        ]
         said = [w for w in said if w not in FILLER]
         if known := lookup(raw) or lookup(" ".join(said)):
             out |= known
@@ -50,8 +53,10 @@ def expand(allergens: list[str]) -> set[str]:
         typos = [m for w in rest for m in get_close_matches(w, SYNONYMS, n=1, cutoff=0.8)]
         for word in exact + typos:
             out |= lookup(word)
-        if said and not (exact or typos):
-            out.add(" ".join(said))
+        if not (exact or typos):
+            out |= {" ".join(said)} if said else set()
+        else:  # "peanut sesame": keep sesame too, so the user hears that menus don't label it
+            out |= {w for w in rest if not get_close_matches(w, SYNONYMS, n=1, cutoff=0.8)}
     return out
 
 

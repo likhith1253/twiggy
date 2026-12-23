@@ -35,7 +35,22 @@ async def lifespan(app: FastAPI):
         awake.cancel()
 
 
+class SmallBodies:
+    """Nothing we accept is large, and one huge upload could use up the server's memory."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        size = dict(scope.get("headers", [])).get(b"content-length", b"0")
+        if scope["type"] == "http" and size.isdigit() and int(size) > 1_000_000:
+            reply = JSONResponse({"code": "TOO_LARGE", "message": "That is too much data."}, 413)
+            return await reply(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(title="Twiggy Commerce API", lifespan=lifespan)
+app.add_middleware(SmallBodies)
 app.include_router(router)
 app.include_router(oauth.router)
 app.include_router(genie.router)

@@ -1,6 +1,7 @@
 import json
 import math
 import os
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 
@@ -37,12 +38,24 @@ def logged(fn):
 # ---------- cart ----------
 
 
-def lock_cart(conn, caller: Caller) -> dict:
-    """Every cart change and order takes this lock first, so they can't overlap."""
+def lock_cart(conn, caller: Caller) -> tuple[Caller, dict]:
+    """Every cart change and order takes these locks first, so they can't overlap. The user is read
+    again, because an allergy may have been saved while this request waited. Saving a profile and
+    disconnecting an assistant need the same rows, so they happen fully before or fully after."""
+    user = conn.execute(
+        "SELECT * FROM users WHERE id = %s FOR NO KEY UPDATE", (caller.id,)
+    ).fetchone()
+    if caller.token_id:
+        token = conn.execute(
+            "SELECT revoked_at FROM tokens WHERE id = %s FOR SHARE", (caller.token_id,)
+        ).fetchone()
+        if not token or token["revoked_at"]:
+            raise Rule("NOT_ALLOWED", "The user disconnected this assistant.")
     conn.execute("INSERT INTO carts (user_id) VALUES (%s) ON CONFLICT DO NOTHING", (caller.id,))
-    return conn.execute(
+    cart = conn.execute(
         "SELECT * FROM carts WHERE user_id = %s FOR UPDATE", (caller.id,)
     ).fetchone()
+    return replace(caller, user=user), cart
 
 
 def lines(conn, caller: Caller) -> list[dict]:
@@ -119,9 +132,10 @@ def add_to_cart(
         raise Rule("BAD_MODE", 'mode must be "add" or "set".')
     if not (0 if mode == "set" else 1) <= quantity <= MAX_QUANTITY:
         raise Rule("BAD_QUANTITY", f"quantity must be between 1 and {MAX_QUANTITY}.")
-    user, member_id = caller.user, member and member["id"]
+    member_id = member and member["id"]
     with tx() as conn:
-        cart = lock_cart(conn, caller)
+        caller, cart = lock_cart(conn, caller)
+        user = caller.user
         dish = conn.execute(DISH_SQL + "WHERE d.id = %s", (dish_id.strip().upper(),)).fetchone()
         if not dish:
             raise Rule("NOT_FOUND", f"No dish {dish_id!r}. Use an id from search or the menu.")
@@ -153,10 +167,13 @@ def add_to_cart(
             row = conn.execute(
                 "INSERT INTO cart_items (user_id, dish_id, member_id, quantity)"
                 " VALUES (%s, %s, %s, %s) ON CONFLICT (user_id, dish_id, member_id) DO UPDATE"
-                " SET quantity = least(EXCLUDED.quantity + CASE WHEN %s THEN cart_items.quantity"
-                " ELSE 0 END, %s) RETURNING quantity",
-                (*key, quantity, mode == "add", MAX_QUANTITY),
+                " SET quantity = EXCLUDED.quantity + CASE WHEN %s THEN cart_items.quantity"
+                " ELSE 0 END WHERE EXCLUDED.quantity + CASE WHEN %s THEN cart_items.quantity"
+                " ELSE 0 END <= %s RETURNING quantity",
+                (*key, quantity, mode == "add", mode == "add", MAX_QUANTITY),
             ).fetchone()
+            if not row:
+                raise Rule("BAD_QUANTITY", f"The cart can hold {MAX_QUANTITY} of one dish.")
             log(conn, caller.id, caller.label, "cart_changed", dish=dish["id"], **row)
         conn.execute(
             "UPDATE carts SET restaurant_id = (SELECT d.restaurant_id FROM cart_items c"
@@ -169,7 +186,7 @@ def add_to_cart(
 def remove_friend_dish(caller: Caller, dish_id: str, name: str) -> dict:
     """The host takes a friend's dish out of a group cart."""
     with tx() as conn:
-        lock_cart(conn, caller)
+        caller, _ = lock_cart(conn, caller)
         conn.execute(
             "DELETE FROM cart_items c USING group_members m WHERE m.id = c.member_id"
             " AND c.user_id = %s AND c.dish_id = %s AND m.name = %s",
@@ -228,7 +245,7 @@ def save_quote(conn, caller: Caller, snap: dict, confirms: str | None = None) ->
 @logged
 def preview(caller: Caller) -> dict:
     with tx() as conn:
-        lock_cart(conn, caller)
+        caller, _ = lock_cart(conn, caller)
         snap = snapshot(conn, caller)
         quote = save_quote(conn, caller, snap)
         log(conn, caller.id, caller.label, "previewed", total=snap["total"])
@@ -271,7 +288,7 @@ def place(caller: Caller, confirmation_id: str) -> dict:
     if caller.permission == "cart":
         raise Rule("NOT_ALLOWED", "The user lets this assistant fill the cart but not order.")
     with tx() as conn:
-        lock_cart(conn, caller)
+        caller, _ = lock_cart(conn, caller)
         quote = conn.execute(
             "SELECT *, expires_at <= now() AS expired FROM quotes"
             " WHERE id = %s AND user_id = %s FOR UPDATE",
@@ -280,6 +297,8 @@ def place(caller: Caller, confirmation_id: str) -> dict:
         if not quote:
             raise Rule("BAD_CONFIRMATION", "Unknown confirmation id. Call preview_order first.")
         done = conn.execute("SELECT * FROM orders WHERE quote_id = %s", (quote["id"],)).fetchone()
+        if done and done["cancelled_at"]:
+            raise Rule("CANCELLED", "That order was cancelled. Call preview_order to order again.")
         if done:  # a retry must never buy dinner twice
             return {"status": "PLACED", "order": describe(done)}
         if quote["expired"]:
