@@ -126,11 +126,11 @@ class Provider(OAuthAuthorizationServerProvider):
     def authorize(self, client, params: AuthorizationParams):
         if (params.resource or RESOURCE).rstrip("/") != RESOURCE:
             raise AuthorizeError("invalid_target", f"This server only signs in to {RESOURCE}")
+        data = params.model_dump(mode="json")
+        if len(json.dumps(data)) > 4000:
+            raise AuthorizeError("invalid_request", "Too long.")
         with tx() as conn:
             conn.execute("DELETE FROM oauth_grants WHERE expires_at < now()")
-            data = params.model_dump(mode="json")
-            if len(json.dumps(data)) > 4000:
-                raise AuthorizeError("invalid_request", "Too long.")
             secret = save(conn, "request", client.client_id, REQUEST_LIFE, data)
         return f"{PUBLIC_URL}/connect?request={secret}"
 

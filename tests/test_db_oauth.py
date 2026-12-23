@@ -163,6 +163,8 @@ def test_wrong_authorize():
     assert r.status_code == 400 and "location" not in r.headers
     r = app.authorize(resource="https://other.example/mcp")
     assert query(r.headers["location"])["error"] == "invalid_target"
+    r = app.authorize(state="s" * 5000)
+    assert query(r.headers["location"])["error"] == "invalid_request"
     r = app.authorize(code_challenge_method="plain")
     assert query(r.headers["location"])["error"] == "invalid_request"
 
