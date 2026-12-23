@@ -363,3 +363,15 @@ def test_an_order_placed_outside_the_chat_is_not_waiting(user, model):
     assert me.get("chat")["pending"] is None
     me.say("yes")
     assert len(me.get("orders")) == 1
+
+
+@pytest.mark.parametrize("dosas", [1, 6])
+def test_yes_confirms_a_review_opened_from_the_cart(user, dosas):
+    me = user()
+    me.http.post("/api/cart", json={"dish_id": "D0001", "quantity": dosas})
+    card = me.http.post("/api/orders/preview").json()
+    got = me.say("haan kar do", confirmation_id=card["confirmation_id"])
+    if dosas == 6:  # above 2,000 rupees, so once more
+        assert "order" not in got
+        got = me.say("yes", confirmation_id=got["preview"]["preview"]["confirmation_id"])
+    assert got["order"]["order"]["total"] == card["total"]

@@ -363,18 +363,21 @@ async def ask_to_order(turn: Turn) -> None:
         turn.explain(rule)
 
 
-async def confirm(turn: Turn, pending: str) -> None:
+async def confirm(turn: Turn, confirmation_id: str) -> None:
     """The user said yes. This is the only place Genie orders, and it uses the user's own login."""
     try:
-        result = await run_in_threadpool(orders.place, turn.caller, pending)
+        result = await run_in_threadpool(orders.place, turn.caller, confirmation_id)
     except Rule as rule:
+        if rule.code == "BAD_CONFIRMATION":
+            return turn.say("nothing")
         if rule.code not in ("CHANGED", "EXPIRED"):
             return turn.explain(rule)
         turn.say("changed")
         return await ask_to_order(turn)
     if result["status"] == "CONFIRM_AGAIN":
-        again = {**turn.last["preview"], "confirmation_id": result["confirmation_id"]}
-        return turn.show(again, "ask_again")
+        second = result["confirmation_id"]
+        order = await run_in_threadpool(orders.pending, turn.caller, second)
+        return turn.show({**order, "confirmation_id": second, "notes": []}, "ask_again")
     order = result["order"]
     turn.emit({"type": "order", "order": order})
     turn.say("placed", restaurant=order["restaurant"]["name"], eta=order["minutes_left"])
@@ -388,13 +391,8 @@ async def answer(turn: Turn, shown: str | None) -> None:
     cart = await run_in_threadpool(orders.view_cart, turn.caller)
 
     if is_yes(turn.message) and (pending or shown):
-        if shown in (None, pending):
-            return await confirm(turn, pending)
-        # The yes was for a card that is no longer the current one.
-        if not cart["items"]:
-            return turn.say("nothing")
-        turn.say("changed")
-        return await ask_to_order(turn)
+        # The card on screen may also come from the cart's own Review button.
+        return await confirm(turn, shown or pending)
     if pending and is_no(turn.message):
         return turn.say("stopped")
 

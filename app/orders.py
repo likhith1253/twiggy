@@ -381,7 +381,7 @@ def pending(caller: Caller, confirmation_id: str) -> dict:
     """The exact order the approval page shows."""
     with tx() as conn:
         quote = conn.execute(
-            "SELECT snapshot, approved_at, expires_at <= now() AS expired FROM quotes"
+            "SELECT snapshot, approved_at, expires_at, expires_at <= now() AS expired FROM quotes"
             " WHERE id = %s AND user_id = %s",
             (confirmation_id, caller.id),
         ).fetchone()
@@ -397,6 +397,7 @@ def pending(caller: Caller, confirmation_id: str) -> dict:
         "asked_by": asked and asked["source"],
         "approved": quote["approved_at"] is not None,
         "expired": quote["expired"],
+        "expires_at": quote["expires_at"].isoformat(),
     }
 
 
