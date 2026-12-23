@@ -35,3 +35,9 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run build
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t twiggy .
