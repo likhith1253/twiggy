@@ -165,6 +165,18 @@ def add_to_cart(
         return {**show(conn, caller), "removed": [i["name"] for i in removed]}
 
 
+def remove_friend_dish(caller: Caller, dish_id: str, name: str) -> dict:
+    """The host takes a friend's dish out of a group cart."""
+    with tx() as conn:
+        lock_cart(conn, caller)
+        conn.execute(
+            "DELETE FROM cart_items c USING group_members m WHERE m.id = c.member_id"
+            " AND c.user_id = %s AND c.dish_id = %s AND m.name = %s",
+            (caller.id, dish_id, name),
+        )
+        return show(conn, caller)
+
+
 # ---------- quote ----------
 
 

@@ -77,6 +77,7 @@ def load(url: str) -> None:
     # One transaction: either everything loads or nothing does.
     with psycopg.connect(url) as conn, conn.cursor() as cur:
         cur.execute((Path(__file__).parent / "schema.sql").read_text())
+        cur.execute((Path(__file__).parent / "views.sql").read_text())
         upsert(cur, "restaurants", restaurants)
         upsert(cur, "dishes", dishes)
     print(f"loaded {len(restaurants)} restaurants and {len(dishes)} dishes")

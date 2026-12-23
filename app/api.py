@@ -214,6 +214,11 @@ def change_cart(body: CartChange, caller: Anyone):
     return orders.add_to_cart(caller, **body.model_dump())
 
 
+@router.delete("/cart/{dish_id}/{friend}")
+def remove_friend_dish(dish_id: str, friend: str, caller: Session):
+    return orders.remove_friend_dish(caller, dish_id, friend)
+
+
 @router.post("/orders/preview")
 def preview(caller: Anyone):
     return orders.preview(caller)
