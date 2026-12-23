@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from . import accounts, catalog, orders
 from .accounts import Caller
@@ -43,11 +43,16 @@ Session = Annotated[Caller, Depends(session)]
 Anyone = Annotated[Caller, Depends(anyone)]
 
 
+def clean_diet(value):
+    word = value.lower().replace("-", "").replace(" ", "") if isinstance(value, str) else value
+    return {"vegetarian": "veg", "nonvegetarian": "nonveg", None: "nonveg"}.get(word, word)
+
+
 class EvalUser(BaseModel):
-    diet: Diet = "nonveg"
-    allergens: Allergens = []
+    diet: Annotated[Diet, BeforeValidator(clean_diet)] = "nonveg"
+    allergens: Annotated[Allergens, BeforeValidator(lambda v: v or [])] = []
     city: str = "Bengaluru"
-    budget: Budget = 500
+    budget: Annotated[Budget, BeforeValidator(lambda v: 500 if v is None else v)] = 500
 
 
 class Signup(EvalUser):

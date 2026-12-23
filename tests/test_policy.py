@@ -1,6 +1,6 @@
 import pytest
 
-from app.policy import problems, untracked
+from app.policy import expand, problems, untracked
 
 FISH_FRY = {"name": "Fish Fry", "veg_type": "nonveg", "jain_friendly": False, "allergens": []}
 EGG_RICE = {**FISH_FRY, "name": "Egg Fried Rice", "veg_type": "egg", "allergens": ["egg", "soy"]}
@@ -36,3 +36,28 @@ def test_who_can_eat_what(dish, diet, allergens, allowed):
 
 def test_untracked_allergens_are_reported():
     assert untracked(["fish", "milk", "Mustard"]) == ["fish", "mustard"]
+
+
+@pytest.mark.parametrize(
+    "tag, said",
+    [
+        ("dairy", "dairy products|milk products|Milk allergy|Milk Protein|butter|ghee|curd|yogurt"),
+        ("dairy", "cream|casein|diary|dairy-free|no dairy|MILK|Lactose"),
+        ("gluten", "glutten|maida|atta|bread|semolina|celiac|wheat flour|gluten intolerance"),
+        ("peanut", "penuts|peanut butter|peanut allergy|moongphali|ground-nut|pea nut|PEANUTS"),
+        ("tree_nut", "cashew nuts|kaju|badam|hazelnut|pecan|Tree Nuts|tree-nuts|tree nut allergy"),
+        ("egg", "egg white|eggs allergy|anda|Eggs"),
+        ("shellfish", "shellfishes|jhinga|squid|Shell Fish|prawns|crabs|Crustaceans"),
+        ("soy", "soya bean|soy sauce|tofu|soybeans"),
+    ],
+)
+def test_everyday_words_for_allergens(tag, said):
+    for word in said.split("|"):
+        assert expand([word]) == {tag}, word
+
+
+def test_words_that_are_not_allergens():
+    assert expand(["none", "", "No allergies"]) == set()
+    assert expand(["milk, penuts and sesame"]) == {"dairy", "peanut", "sesame"}
+    assert expand(["nut free"]) == {"peanut", "tree_nut"}
+    assert expand(["sesame", "Mustard seeds", "chicken"]) == {"sesame", "mustard seed", "chicken"}

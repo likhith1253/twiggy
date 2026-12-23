@@ -1,6 +1,9 @@
+import asyncio
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -12,10 +15,24 @@ from .api import router
 from .db import Rule
 
 
+async def stay_awake():
+    """Render's free plan stops an app that gets no visitors for 15 minutes."""
+    url = os.environ.get("RENDER_EXTERNAL_URL")
+    async with httpx.AsyncClient(timeout=30) as client:
+        while url:
+            await asyncio.sleep(600)
+            try:
+                await client.get(f"{url}/health")
+            except httpx.HTTPError:
+                pass  # try again in ten minutes
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     async with mcp_server.mcp.run(), oauth.mcp.run():
+        awake = asyncio.create_task(stay_awake())
         yield
+        awake.cancel()
 
 
 app = FastAPI(title="Twiggy Commerce API", lifespan=lifespan)

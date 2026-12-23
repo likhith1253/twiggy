@@ -23,7 +23,7 @@ from .accounts import Caller
 from .api import Session
 from .db import Rule, digest, tx
 from .mcp_server import storable
-from .policy import TAGS, expand, problems
+from .policy import expand, lookup, problems
 
 router = APIRouter(prefix="/api/chat")
 logger = logging.getLogger(__name__)
@@ -209,7 +209,7 @@ def limits(text: str) -> dict:
 
 
 def known_food(words: str) -> bool:
-    return bool(expand([words])) and expand([words]) <= TAGS | {"fish"}
+    return bool(lookup(words))
 
 
 def foods(text: str, trust_first: bool = False) -> list[str]:
@@ -248,7 +248,8 @@ def allergies(text: str) -> tuple[list[str], list[str]]:
     if re.search(OTHERS, text):
         mine, avoid = [], mine + avoid
     # "No paneer" is about the dish, not about every dish with milk in it.
-    return mine, [f for f in avoid if f not in ("paneer", "cheese")]
+    dishes = ("paneer", "cheese", "butter", "cream", "ghee", "curd", "bread", "tofu", "mayo")
+    return mine, [f for f in avoid if f not in dishes]
 
 
 # ---------- the conversation in the database ----------

@@ -31,24 +31,40 @@ FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
 """
 
 
+SPELLINGS = {"biriyani": "biryani", "briyani": "biryani", "biriani": "biryani"}
+FILLER = set(
+    "a an the for of me us my i want get give some something anything food dish dishes meal meals"
+    " please one two three four people person lunch dinner breakfast light nice good order".split()
+)
+
+
 def words(text: str) -> list[str]:
-    return [w.removesuffix("s") for w in re.findall(r"[a-z0-9]+", text.lower())]
+    found = [w.removesuffix("s") for w in re.findall(r"[a-z0-9]+", text.lower())]
+    return [SPELLINGS.get(w, w) for w in found]
 
 
-def has(text: str, wanted: list[str]) -> bool:
+def wanted(query: str, diet: str) -> list[str]:
+    """The words worth searching for. Every result already fits the user's own diet."""
+    skip = FILLER | {"nonveg": set(), "eggetarian": set()}.get(diet, {"vegetarian", diet}) - {"veg"}
+    return words(" ".join(w for w in query.lower().split() if w.strip(",.!?") not in skip))
+
+
+def has(text: str, terms: list[str]) -> bool:
     have = words(text)
-    return all(any(h.startswith(w) for h in have) for w in wanted)
+    return all(any(h.startswith(t) for h in have) for t in terms)
 
 
-def matcher(query: str, dish_names: list[str]):
+def matcher(terms: list[str], dish_names: list[str]):
     """A word that dish names use must be in the dish's own name. Otherwise "chicken biryani" would
     find a chicken roll at a biryani restaurant. Other words can match the restaurant or cuisine."""
-    wanted = words(query)
-    food = [w for w in wanted if has(" ".join(dish_names), [w])]
+    food = [t for t in terms if has(" ".join(dish_names), [t])]
+    # "Dosa House" names a place. "dosa" alone is the dish, even if a place has it in its name.
+    place = len(food) < len(terms)
     return lambda d: (
-        has(d["restaurant"], wanted)
+        place
+        and has(d["restaurant"], terms)
         or has(d["name"], food)
-        and has(f"{d['name']} {d['restaurant']} {d['cuisine']}", wanted)
+        and has(f"{d['name']} {d['restaurant']} {d['cuisine']}", terms)
     )
 
 
@@ -68,6 +84,7 @@ def search(
     min_spice: int | None = None,
     max_spice: int | None = None,
     limit: int = 5,
+    sort: str = "rating",
 ) -> dict:
     """Open restaurants in the user's city, each with its best dishes this user can eat."""
     user = caller.user
@@ -75,8 +92,12 @@ def search(
         city = conn.execute(DISH_SQL + "WHERE r.city = %s", (user["city"],)).fetchall()
         # From every city, so Delhi knows that biryani is a dish even though nobody there makes it.
         names = [d["name"] for d in conn.execute("SELECT DISTINCT name FROM dishes")]
+    terms = wanted(query, user["diet"])
+    if "spicy" in terms:  # no dish has this in its name, so it can only mean the spice level
+        terms.remove("spicy")
+        min_spice = max(min_spice or 0, 3)
     filters = {
-        "query": (query, matcher(query, names)),
+        "query": (" ".join(terms), matcher(terms, names)),
         "cuisine": (cuisine, lambda d: words(cuisine) == words(d["cuisine"])),
         "veg_only": (veg_only, lambda d: d["veg_type"] == "veg"),
         "max_price": (max_price, lambda d: d["price"] <= max_price),
@@ -90,7 +111,9 @@ def search(
     safe = [d for d in fits if not problems(d, user["diet"], user["allergens"])]
     found = [d for d in safe if d["is_open"]]
     result = {
-        "restaurants": group(found, user, limit),
+        "restaurants": group(found, user, limit, sort),
+        "total_matches": len(found),
+        "budget": user["budget"],
         "hidden_for_diet_or_allergens": len(fits) - len(safe),
         "hidden_because_closed": len(safe) - len(found),
         "untracked_allergens": untracked(user["allergens"]),
@@ -112,8 +135,12 @@ def search(
     return result
 
 
-def group(dishes: list[dict], user: dict, limit: int) -> list[dict]:
-    dishes = sorted(dishes, key=lambda d: (-d["rating"], eta(d, user), d["price"], d["id"]))
+def group(dishes: list[dict], user: dict, limit: int, sort: str = "rating") -> list[dict]:
+    first = {"rating": lambda d: 0, "price": lambda d: d["price"], "eta": lambda d: eta(d, user)}
+    dishes = sorted(
+        dishes,
+        key=lambda d: (first[sort](d), -d["rating"], eta(d, user), d["price"], d["id"]),
+    )
     shops: dict[str, dict] = {}
     for d in dishes:
         shop = shops.setdefault(
@@ -136,6 +163,8 @@ def group(dishes: list[dict], user: dict, limit: int) -> list[dict]:
 def relax(city: list[dict], active: dict, user: dict, result: dict) -> list[str]:
     """Which single change would give results? Never suggests an unsafe dish."""
     tips = []
+    if "query" in active and not any(active["query"](d) for d in city):
+        tips.append(f"No menu in {user['city']} has this dish. Tell the user, then offer another.")
     if result["hidden_for_diet_or_allergens"]:
         tips.append("Matching dishes exist, but none fit this user's diet and allergens.")
     if result["hidden_because_closed"]:

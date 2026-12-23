@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from app.catalog import matcher
+from app.catalog import matcher, wanted
 
 DATA = Path(__file__).parent.parent / "data"
 SHOPS = {r["id"]: r for r in json.loads((DATA / "restaurants.json").read_text("utf8"))}
@@ -17,9 +17,9 @@ MENU = [
 ]
 
 
-def find(query, city):
+def find(query, city, diet="nonveg"):
     dishes = [d for d in MENU if d["city"] == city]
-    return list(filter(matcher(query, sorted({d["name"] for d in MENU})), dishes))
+    return list(filter(matcher(wanted(query, diet), sorted({d["name"] for d in MENU})), dishes))
 
 
 @pytest.mark.parametrize("city", sorted({s["city"] for s in SHOPS.values()}))
@@ -33,3 +33,15 @@ def test_cuisine_and_restaurant_names_still_work():
     assert chinese and {d["cuisine"] for d in chinese} == {"Chinese"}
     shop = SHOPS["R001"]
     assert len(find(shop["name"], shop["city"])) >= sum(d["restaurant_id"] == "R001" for d in MENU)
+
+
+@pytest.mark.parametrize("query", ["dosa", "dosas", "a dosa please"])
+def test_one_word_means_the_dish_not_the_place(query):
+    found = find(query, "Pune")
+    assert found and all("Dosa" in d["name"] for d in found)
+
+
+def test_everyday_phrases():
+    assert find("Biriyani", "Mumbai") == find("biryani for two", "Mumbai") != []
+    assert {d["cuisine"] for d in find("chinese food", "Bengaluru")} == {"Chinese"}
+    assert len(find("light jain lunch", "Pune", "jain")) == 500

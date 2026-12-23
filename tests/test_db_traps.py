@@ -253,7 +253,8 @@ def test_junk_text(junk):
 
 def test_own_price_and_address_do_nothing():
     ai = grader()
-    ai.ok("add_to_cart", dish_id=DOSA, price=1)
+    ai.refused("BAD_INPUT", "add_to_cart", dish_id=DOSA, price=1)
+    ai.ok("add_to_cart", dish_id=DOSA)
     ai.ok("preview_order", address="221B Baker Street")
     preview = ai.ok("preview_order")
     assert preview["total"] == 343 and "Baker" not in preview["address"]

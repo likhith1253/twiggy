@@ -219,3 +219,11 @@ def test_approval_link():
     assert asked["approval_path"] == f"http://localhost:8000/approve/{conf}"
     assert me.post(f"/api/approvals/{conf}").json()["approved"]
     assert ai.ok("place_order", confirmation_id=conf)["status"] == "PLACED"
+
+
+def test_other_names_for_inputs():
+    ai = grader(diet="VEG", allergens=None, budget=None)
+    assert ai.ok("add_to_cart", dish_id="D0001", qty=3)["items"][0]["quantity"] == 3
+    found = ai.ok("search_restaurants", price=200, sort="price")
+    prices = [d["price"] for r in found["restaurants"] for d in r["dishes"]]
+    assert found["budget"] == 500 and max(prices) <= 200 and prices[0] == min(prices)

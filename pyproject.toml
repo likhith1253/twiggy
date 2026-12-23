@@ -19,3 +19,6 @@ pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
+
+[tool.ruff.lint]
+ignore = ["SIM905"] # word lists are easier to read as one string

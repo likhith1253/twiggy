@@ -30,6 +30,8 @@ INSTRUCTIONS = """Order food on Twiggy for the user who connected you.
 Usual path: search_restaurants, add_to_cart, preview_order, show the preview to the user, wait for \
 their yes, place_order, track_order.
 Twiggy already knows the user's diet, allergens, city and address, and checks them on every step. \
+It also knows their usual budget: search returns it, and going over it is allowed only if they \
+agree. \
 Prices are in rupees. Errors start with a code and say what to do next."""
 
 NEXT = {
@@ -87,6 +89,8 @@ class FoundRestaurant(TypedDict):
 
 class SearchResult(TypedDict):
     restaurants: list[FoundRestaurant]
+    total_matches: Annotated[int, Field(description="Dishes that fit, including ones not shown")]
+    budget: Annotated[int, Field(description="The user's usual budget in rupees for one order")]
     hidden_for_diet_or_allergens: int
     hidden_because_closed: int
     untracked_allergens: Untracked
@@ -169,6 +173,7 @@ class Placed(TypedDict):
         Literal["PLACED", "CONFIRM_AGAIN", "APPROVAL_REQUIRED"],
         Field(description="Only PLACED means food was ordered"),
     ]
+    order_id: NotRequired[str]
     order: NotRequired[Order]
     confirmation_id: NotRequired[str]
     approval_path: NotRequired[Annotated[str, Field(description="Link to give the user")]]
@@ -208,6 +213,10 @@ def search_restaurants(
     min_spice: Annotated[int | None, Field(description="0 to 5. Use 3 for 'spicy'")] = None,
     max_spice: Annotated[int | None, Field(description="0 to 5. Use 1 for 'mild'")] = None,
     limit: Annotated[int, Field(description="How many restaurants, 1 to 20")] = 5,
+    sort: Annotated[
+        Literal["rating", "price", "eta"],
+        Field(description="'price' for the cheapest first, 'eta' for the fastest"),
+    ] = "rating",
     city: Annotated[
         Text | None, Field(description="Not needed. Only the user's own city can be searched")
     ] = None,
@@ -230,6 +239,7 @@ Next: add_to_cart, or get_menu to see everything a restaurant has."""
         min_spice,
         max_spice,
         limit,
+        sort,
     )
     found["restaurants"] = [
         named({**r, "dishes": [named(d, "dish_id") for d in r["dishes"]]}, "restaurant_id")
@@ -283,6 +293,7 @@ new confirmation_id. APPROVAL_REQUIRED means give the user the approval_path lin
 again with the same confirmation_id once they approved. Calling twice never orders twice."""
     result = orders.place(me(), confirmation_id)
     if "order" in result:
+        result = {**result, "order_id": result["order"]["order_id"]}
         result["order"] = clean(result["order"])
     if "approval_path" in result:
         result["approval_path"] = PUBLIC_URL + result["approval_path"]
@@ -322,6 +333,18 @@ TOOLS = [
 
 # ---------- server ----------
 
+# Other names assistants use for our inputs.
+ALIASES = {
+    "search_restaurants": {
+        "veg": "veg_only",
+        "price": "max_price",
+        "rating": "min_rating",
+        "eta": "max_eta_minutes",
+        "max_eta": "max_eta_minutes",
+    },
+    "add_to_cart": {"qty": "quantity", "count": "quantity"},
+}
+
 
 class Assistant(AccessToken):
     caller: Any
@@ -339,12 +362,15 @@ class Tokens:
 
 class TwiggyServer(MCPServer):
     async def call_tool(self, name, arguments, context=None):
-        if name == "search_restaurants":
-            # A filter we silently ignored would look like it had worked.
+        if name in ALIASES:
+            arguments = {ALIASES[name].get(k, k): v for k, v in arguments.items()}
+            # An input we silently ignored would look like it had worked.
             known = self._tool_manager.get_tool(name).parameters["properties"]
+            if name == "add_to_cart":
+                arguments.pop("restaurant_id", None)  # the dish already decides the restaurant
             if unknown := sorted(set(arguments) - set(known)):
                 raise ToolError(
-                    f"BAD_INPUT: No filter called {', '.join(unknown)[:200]}. Use"
+                    f"BAD_INPUT: No input called {', '.join(unknown)[:200]}. Use"
                     f" {', '.join(known)}. Diet and allergens come from the user's profile."
                 )
         try:

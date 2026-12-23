@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from datetime import UTC, datetime, timedelta
 from functools import wraps
@@ -14,8 +15,8 @@ QUOTE_MINUTES = 10
 CONFIRM_AGAIN_ABOVE = 2000  # rupees
 MAX_QUANTITY = 50
 # Order time runs this many times faster than real time, so a demo shows the whole delivery.
-SPEED = float(os.environ.get("ORDER_SPEED", "10"))
-ACCEPT_AFTER, PREPARE_AFTER = 1, 5  # minutes of order time
+SPEED = float(os.environ.get("ORDER_SPEED", "6"))
+ACCEPT_AFTER, PREPARE_AFTER = 1, 9  # minutes of order time
 
 
 def logged(fn):
@@ -189,7 +190,7 @@ def snapshot(conn, caller: Caller) -> dict:
         check_dish(i, user, *eater(i, user))
     cart = show(conn, caller)
     first = items[0]
-    ride = travel_minutes(first["lat"], first["lng"], user["lat"], user["lng"])
+    ride = math.ceil(travel_minutes(first["lat"], first["lng"], user["lat"], user["lng"]))
     people = [(user["diet"], user["allergens"])] + [
         (i["member_diet"], i["member_allergens"]) for i in items if i["member_id"]
     ]
@@ -197,8 +198,8 @@ def snapshot(conn, caller: Caller) -> dict:
         **cart,
         "address": user["address"],
         "prep_minutes": max(i["prep_minutes"] for i in items),
-        "ride_minutes": round(ride),
-        "eta_minutes": max(i["prep_minutes"] for i in items) + round(ride),
+        "ride_minutes": ride,
+        "eta_minutes": max(i["prep_minutes"] for i in items) + ride,
         "checks": ["restaurant open", "delivers to your city", "diet", "allergens"],
         "untracked_allergens": sorted({u for _, a in people for u in untracked(a)}),
         "over_budget_by": max(0, cart["total"] - user["budget"]),

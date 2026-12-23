@@ -8,7 +8,13 @@ from .db import Rule, digest, log, tx
 from .policy import DIETS
 
 SCRYPT = {"n": 2**14, "r": 8, "p": 1}
-CITY_ALIASES = {"bangalore": "bengaluru", "bombay": "mumbai", "new delhi": "delhi"}
+CITY_ALIASES = {
+    "bangalore": "bengaluru",
+    "bombay": "mumbai",
+    "new delhi": "delhi",
+    "madras": "chennai",
+    "poona": "pune",
+}
 
 
 @dataclass(frozen=True)

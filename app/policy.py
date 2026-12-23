@@ -1,48 +1,57 @@
 """Food safety rules. Plain functions with no database, so every rule can be tested alone."""
 
 import re
+from difflib import get_close_matches
 
 DIETS = ("veg", "jain", "eggetarian", "nonveg")
 TAGS = {"dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"}
 
-SYNONYMS = {
-    "milk": ["dairy"],
-    "lactose": ["dairy"],
-    "cheese": ["dairy"],
-    "paneer": ["dairy"],
-    "wheat": ["gluten"],
-    "groundnut": ["peanut"],
-    "nut": ["peanut", "tree_nut"],
-    "treenut": ["tree_nut"],
-    "cashew": ["tree_nut"],
-    "almond": ["tree_nut"],
-    "walnut": ["tree_nut"],
-    "pistachio": ["tree_nut"],
-    "prawn": ["shellfish"],
-    "shrimp": ["shellfish"],
-    "crab": ["shellfish"],
-    "lobster": ["shellfish"],
-    "crustacean": ["shellfish"],
-    "seafood": ["shellfish", "fish"],
-    "soya": ["soy"],
-    "soybean": ["soy"],
+# What people say, and the menu tags it means. "fish" is not a menu tag, see untracked().
+MEANS = {
+    "dairy": "milk lactose cheese paneer butter ghee curd dahi yogurt yoghurt cream casein whey"
+    " doodh malai buttermilk",
+    "gluten": "wheat maida atta flour bread semolina rava suji barley rye celiac coeliac",
+    "peanut": "groundnut moongphali mungfali peanutbutter",
+    "tree_nut": "treenut cashew cashewnut kaju almond badam walnut akhrot pistachio pista"
+    " hazelnut pecan macadamia almondmilk",
+    "egg": "anda eggwhite eggyolk mayonnaise mayo",
+    "shellfish": "prawn shrimp crab lobster crustacean jhinga squid oyster clam mussel scallop",
+    "soy": "soya soybean soyabean soymilk soyamilk tofu edamame",
+    "fish": "machli machhli salmon tuna",
 }
+SYNONYMS = {word: {tag} for tag, words in MEANS.items() for word in [tag, *words.split()]}
+SYNONYMS |= {"nut": {"peanut", "tree_nut"}, "seafood": {"shellfish", "fish"}}
+FILLER = set(
+    "allergy allergic allergen allergie free no none nil na nothing to any all and or of the"
+    " product item food protein intolerance intolerant sensitivity sensitive disease".split()
+)
+
+
+def lookup(phrase: str) -> set[str]:
+    """The tags for one exact word or phrase, or nothing if we don't know it."""
+    word = re.sub(r"[\s_-]+", "", phrase.strip().lower())
+    forms = (word, word.removesuffix("s"), word.removesuffix("es"))
+    return next((SYNONYMS[f] for f in forms if f in SYNONYMS), set())
 
 
 def expand(allergens: list[str]) -> set[str]:
-    """Turn what people say ("Nuts", "milk") into dataset tags. Unknown words are kept."""
+    """Turn what people say ("Nuts", "milk products", "penuts") into menu tags. When unsure this
+    blocks too much, never too little. Words we can't place are kept as they are."""
     out = set()
-    for raw in allergens:
-        word = re.sub(r"[\s_-]+", "_", raw.strip().lower())
-        if not word:
+    for raw in re.split(r"[,;/&+\n]| and ", ",".join(allergens).lower()):
+        said = [w.removesuffix("s") for w in re.findall(r"[^\W_]+", raw)]
+        said = [w for w in said if w not in FILLER]
+        if known := lookup(raw) or lookup(" ".join(said)):
+            out |= known
             continue
-        for form in (word, word.replace("_", ""), word.removesuffix("s")):
-            form = form.removesuffix("s") if form not in TAGS else form
-            if form in TAGS or form in SYNONYMS:
-                out.update(SYNONYMS.get(form, [form]))
-                break
-        else:
-            out.add(word.removesuffix("s"))
+        # "cashew nuts" means cashews, so the plain "nut" counts only when it stands alone.
+        exact = [w for w in said if lookup(w) and w != "nut"] or [w for w in said if w == "nut"]
+        rest = [w for w in said if w not in exact and w != "nut"]
+        typos = [m for w in rest for m in get_close_matches(w, SYNONYMS, n=1, cutoff=0.8)]
+        for word in exact + typos:
+            out |= lookup(word)
+        if said and not (exact or typos):
+            out.add(" ".join(said))
     return out
 
 
@@ -63,5 +72,5 @@ def problems(dish: dict, diet: str, allergens: list[str]) -> list[str]:
     avoid = expand(allergens)
     found += [f"contains {a}" for a in sorted(avoid & set(dish["allergens"]))]
     name = dish["name"].lower()
-    found += [f"name mentions {a}" for a in sorted(avoid - TAGS) if a.replace("_", " ") in name]
+    found += [f"name mentions {a}" for a in sorted(avoid - TAGS) if a in name]
     return found
