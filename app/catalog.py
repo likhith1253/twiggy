@@ -35,9 +35,21 @@ def words(text: str) -> list[str]:
     return [w.removesuffix("s") for w in re.findall(r"[a-z0-9]+", text.lower())]
 
 
-def matches(query: str, dish: dict) -> bool:
-    have = words(f"{dish['name']} {dish['restaurant']} {dish['cuisine']}")
-    return all(any(h.startswith(w) for h in have) for w in words(query))
+def has(text: str, wanted: list[str]) -> bool:
+    have = words(text)
+    return all(any(h.startswith(w) for h in have) for w in wanted)
+
+
+def matcher(query: str, dish_names: list[str]):
+    """A word that dish names use must be in the dish's own name. Otherwise "chicken biryani" would
+    find a chicken roll at a biryani restaurant. Other words can match the restaurant or cuisine."""
+    wanted = words(query)
+    food = [w for w in wanted if has(" ".join(dish_names), [w])]
+    return lambda d: (
+        has(d["restaurant"], wanted)
+        or has(d["name"], food)
+        and has(f"{d['name']} {d['restaurant']} {d['cuisine']}", wanted)
+    )
 
 
 def brief(dish: dict, user: dict) -> dict:
@@ -59,8 +71,12 @@ def search(
 ) -> dict:
     """Open restaurants in the user's city, each with its best dishes this user can eat."""
     user = caller.user
+    with tx() as conn:
+        city = conn.execute(DISH_SQL + "WHERE r.city = %s", (user["city"],)).fetchall()
+        # From every city, so Delhi knows that biryani is a dish even though nobody there makes it.
+        names = [d["name"] for d in conn.execute("SELECT DISTINCT name FROM dishes")]
     filters = {
-        "query": (query, lambda d: matches(query, d)),
+        "query": (query, matcher(query, names)),
         "cuisine": (cuisine, lambda d: words(cuisine) == words(d["cuisine"])),
         "veg_only": (veg_only, lambda d: d["veg_type"] == "veg"),
         "max_price": (max_price, lambda d: d["price"] <= max_price),
@@ -70,19 +86,18 @@ def search(
         "max_spice": (max_spice, lambda d: d["spice_level"] <= max_spice),
     }
     active = {k: test for k, (value, test) in filters.items() if value not in (None, "", False)}
+    fits = [d for d in city if all(test(d) for test in active.values())]
+    safe = [d for d in fits if not problems(d, user["diet"], user["allergens"])]
+    found = [d for d in safe if d["is_open"]]
+    result = {
+        "restaurants": group(found, user, limit),
+        "hidden_for_diet_or_allergens": len(fits) - len(safe),
+        "hidden_because_closed": len(safe) - len(found),
+        "untracked_allergens": untracked(user["allergens"]),
+    }
+    if not found:
+        result["suggestions"] = relax(city, active, user, result)
     with tx() as conn:
-        city = conn.execute(DISH_SQL + "WHERE r.city = %s", (user["city"],)).fetchall()
-        fits = [d for d in city if all(test(d) for test in active.values())]
-        safe = [d for d in fits if not problems(d, user["diet"], user["allergens"])]
-        found = [d for d in safe if d["is_open"]]
-        result = {
-            "restaurants": group(found, user, limit),
-            "hidden_for_diet_or_allergens": len(fits) - len(safe),
-            "hidden_because_closed": len(safe) - len(found),
-            "untracked_allergens": untracked(user["allergens"]),
-        }
-        if not found:
-            result["suggestions"] = relax(city, active, user, result)
         log(
             conn,
             user["id"],

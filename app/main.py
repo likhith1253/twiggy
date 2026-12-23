@@ -1,20 +1,44 @@
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from psycopg import DataError
+from starlette.routing import Route
 
+from . import groups, insights, mcp_server, oauth
 from .api import router
 from .db import Rule
 
-app = FastAPI(title="Twiggy Commerce API")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with mcp_server.mcp.run(), oauth.mcp.run():
+        yield
+
+
+app = FastAPI(title="Twiggy Commerce API", lifespan=lifespan)
 app.include_router(router)
+app.include_router(oauth.router)
+app.include_router(groups.router)
+app.include_router(insights.router)
+app.router.routes += oauth.routes
+for mcp in (mcp_server.mcp, oauth.mcp):
+    app.router.routes += [Route(mcp.path, mcp), Route(mcp.path + "/", mcp)]
 
 
 @app.exception_handler(Rule)
 def refuse(request: Request, rule: Rule):
     code = {"NOT_FOUND": 404, "BAD_LOGIN": 401, "NOT_ALLOWED": 403}.get(rule.code, 409)
     return JSONResponse({"code": rule.code, "message": rule.message, **rule.data}, code)
+
+
+@app.exception_handler(DataError)
+@app.exception_handler(UnicodeEncodeError)
+def unreadable(request: Request, error: Exception):
+    # Null characters, half an emoji, or a number too large to store.
+    return JSONResponse({"code": "BAD_INPUT", "message": "That text can't be read."}, 422)
 
 
 @app.get("/health")

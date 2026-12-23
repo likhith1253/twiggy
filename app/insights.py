@@ -101,6 +101,7 @@ def suggestions(caller: Caller) -> dict:
         ).fetchall()
     dishes = [d for d in rows if can_have(d, user)]
     suited = [d for d in dishes if d["cuisine"] == cuisine]
+    cuisine = {"Desserts": "dessert"}.get(cuisine, cuisine)
     options = [
         (f"How about some {cuisine} for {meal}?", suited),
         ("These are open now and fit your diet and budget.", dishes),

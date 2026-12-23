@@ -39,11 +39,12 @@ def test_tap_approval_and_revoke(web):
         "APPROVAL_REQUIRED"
     )
     assert ai.post(f"/api/approvals/{conf}").status_code == 401
-    assert web.get(f"/api/approvals/{conf}").json()["total"] == 343
+    asked = web.get(f"/api/approvals/{conf}").json()
+    assert (asked["total"], asked["asked_by"]) == (343, "Claude")
     assert web.post(f"/api/approvals/{conf}").json()["approved"]
     order = ai.post("/api/orders", json={"confirmation_id": conf}).json()["order"]
     assert order["receipt"]["evidence"] == "human_tapped"
-    assert order["receipt"]["assistant"] == "Claude"
+    assert (order["receipt"]["kind"], order["receipt"]["assistant"]) == ("assistant", "Claude")
     web.delete(f"/api/assistants/{made['id']}")
     assert ai.get("/api/cart").status_code == 401
 
@@ -54,3 +55,9 @@ def test_live_status_stream(web, at_speed):
     conf = web.post("/api/orders/preview").json()["confirmation_id"]
     order = web.post("/api/orders", json={"confirmation_id": conf}).json()["order"]
     assert "DELIVERED" in web.get(f"/api/orders/{order['order_id']}/live").text
+
+
+@pytest.mark.parametrize("junk", ["D0001\\u0000", "\\ud83d"])
+def test_unreadable_text_is_refused(web, junk):
+    r = web.post("/api/cart", content=f'{{"dish_id": "{junk}"}}')
+    assert r.status_code in (404, 422)

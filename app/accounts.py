@@ -41,12 +41,16 @@ def check_password(password: str, stored: str) -> bool:
 DUMMY_HASH = hash_password("no such user")
 
 
-def city_centre(conn, city: str) -> dict:
+def city_name(city: str) -> str:
     name = city.strip().lower()
+    return CITY_ALIASES.get(name, name)
+
+
+def city_centre(conn, city: str) -> dict:
     row = conn.execute(
         "SELECT city, avg(lat) AS lat, avg(lng) AS lng FROM restaurants "
         "WHERE lower(city) = %s GROUP BY city",
-        (CITY_ALIASES.get(name, name),),
+        (city_name(city),),
     ).fetchone()
     if not row:
         raise Rule("UNKNOWN_CITY", f"We don't deliver in {city!r} yet.")

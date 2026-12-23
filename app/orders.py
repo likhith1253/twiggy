@@ -233,7 +233,7 @@ def preview(caller: Caller) -> dict:
         log(conn, caller.id, caller.label, "previewed", total=snap["total"])
     notes = []
     if snap["over_budget_by"]:
-        notes.append(f"This is ₹{snap['over_budget_by']} over the user's usual budget.")
+        notes.append(f"This is ₹{snap['over_budget_by']} over the usual budget.")
     if snap["untracked_allergens"]:
         names = ", ".join(snap["untracked_allergens"])
         notes.append(f"Restaurants don't label {names}, so we only matched dish names.")
@@ -307,7 +307,7 @@ def place(caller: Caller, confirmation_id: str) -> dict:
             evidence = quote["evidence"] or "agent_asserted"
             # A yes reported by the AI app is recorded, but only a real tap counts as one.
             if evidence != "human_tapped" and (why := needs_tap(conn, caller, snap["total"])):
-                log(conn, caller.id, caller.label, "approval_asked", total=snap["total"])
+                log(conn, caller.id, caller.label, "approval_asked", quote=quote["id"])
                 return {
                     "status": "APPROVAL_REQUIRED",
                     "confirmation_id": quote["id"],
@@ -316,6 +316,7 @@ def place(caller: Caller, confirmation_id: str) -> dict:
                     " place_order again with the same confirmation_id.",
                 }
         receipt = {
+            "kind": caller.kind,  # an assistant may call itself anything, even "Twiggy"
             "assistant": caller.label,
             "permission": caller.permission,
             "auto_limit": caller.auto_limit,
@@ -384,10 +385,16 @@ def pending(caller: Caller, confirmation_id: str) -> dict:
             " WHERE id = %s AND user_id = %s",
             (confirmation_id, caller.id),
         ).fetchone()
+        asked = conn.execute(
+            "SELECT source FROM events WHERE kind = 'approval_asked' AND user_id = %s"
+            " AND data->>'quote' = %s ORDER BY id DESC LIMIT 1",
+            (caller.id, confirmation_id),
+        ).fetchone()
     if not quote:
         raise Rule("NOT_FOUND", "No such order to approve.")
     return {
         **quote["snapshot"],
+        "asked_by": asked and asked["source"],
         "approved": quote["approved_at"] is not None,
         "expired": quote["expired"],
     }
@@ -443,7 +450,7 @@ def find(conn, caller: Caller, order_id: str | None, lock: bool = False) -> dict
         (caller.id, order_id, order_id),
     ).fetchone()
     if not order:
-        raise Rule("NOT_FOUND", "No such order.")
+        raise Rule("NOT_FOUND", "No such order. Leave out the id to track the latest one.")
     return order
 
 
