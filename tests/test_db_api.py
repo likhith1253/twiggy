@@ -61,3 +61,47 @@ def test_live_status_stream(web, at_speed):
 def test_unreadable_text_is_refused(web, junk):
     r = web.post("/api/cart", content=f'{{"dish_id": "{junk}"}}')
     assert r.status_code in (404, 422)
+
+
+def order(client):
+    client.post("/api/cart", json={"dish_id": "D0001"})
+    preview = client.post("/api/orders/preview").json()
+    body = {"confirmation_id": preview["confirmation_id"]}
+    return preview, client.post("/api/orders", json=body).json()
+
+
+def test_an_assistant_cancels_only_its_own_orders(web):
+    made = web.post("/api/assistants", json={"label": "A", "permission": "auto"}).json()
+    ai = TestClient(app, headers={"Authorization": f"Bearer {made['token']}"})
+    mine = order(web)[1]["order"]["order_id"]
+    assert ai.post(f"/api/orders/{mine}/cancel").json()["code"] == "NOT_ALLOWED"
+    its = order(ai)[1]["order"]["order_id"]
+    assert ai.post(f"/api/orders/{its}/cancel").json()["status"] == "CANCELLED"
+    assert web.post(f"/api/orders/{mine}/cancel").json()["status"] == "CANCELLED"
+
+
+def test_repeated_order_is_pointed_out(web):
+    first, _placed = order(web)
+    assert not any("second order" in note for note in first["notes"])
+    again, _ = order(web)
+    assert any("second order" in note for note in again["notes"])
+    assert web.get(f"/api/approvals/{first['confirmation_id']}").json()["ordered"] is True
+
+
+def test_preview_names_the_city(web):
+    assert order(web)[0]["address"] == "12 MG Road, Bengaluru"
+    web.patch("/api/me", json={"address": "City centre, Bengaluru"})
+    assert web.patch("/api/me", json={"city": "Delhi"}).json()["address"] == "City centre, Delhi"
+
+
+def test_deleting_the_account(web):
+    details = web.get("/api/me").json()
+    made = web.post("/api/assistants", json={"label": "A"}).json()
+    order(web)
+    headers = {"Authorization": f"Bearer {made['token']}"}
+    assert TestClient(app).delete("/api/me", headers=headers).status_code == 401
+    assert web.delete("/api/me").status_code == 200
+    assert web.get("/api/me").status_code == 401
+    assert TestClient(app).get("/api/orders", headers=headers).status_code == 401
+    login = {"email": details["email"], "password": ME["password"]}
+    assert TestClient(app).post("/api/login", json=login).status_code == 401

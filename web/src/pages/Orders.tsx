@@ -49,6 +49,7 @@ export function Orders() {
           ))}
         </ul>
       )}
+      {data && data.length >= 50 && <p className="muted">These are your latest 50 orders.</p>}
     </div>
   );
 }

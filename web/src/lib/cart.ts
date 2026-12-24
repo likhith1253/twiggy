@@ -31,7 +31,13 @@ export function useCart() {
     () => enqueue(async () => void show(await api<Cart>("/api/cart"))).catch((e) => setError(messageOf(e))),
     [enqueue, show],
   );
-  useEffect(() => void refresh(), [refresh]);
+  useEffect(() => {
+    void refresh();
+    // Another tab or an assistant may have changed the cart while this tab was hidden.
+    const back = () => document.hidden || void refresh();
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [refresh]);
 
   async function send(body: { dish_id: string; quantity: number; mode?: string; replace_cart?: boolean }) {
     setError("");
@@ -41,7 +47,11 @@ export function useCart() {
     } catch (e) {
       if (e instanceof ApiError && e.code === "DIFFERENT_RESTAURANT")
         setConflict({ ...body, removes: (e.data.would_remove as string[]) ?? [] });
-      else setError(messageOf(e));
+      else {
+        // The change may have worked and only its answer got lost.
+        if (e instanceof ApiError && !e.status) await api<Cart>("/api/cart").then(show, () => {});
+        setError(messageOf(e));
+      }
       return false;
     }
   }
@@ -55,6 +65,8 @@ export function useCart() {
     add: (dish_id: string) => enqueue(() => send({ dish_id, quantity: 1 })),
     step: (item: Item, by: number) =>
       enqueue(() => {
+        // "Add one" is right even if this screen is behind another device.
+        if (by === 1) return send({ dish_id: item.dish_id, quantity: 1 });
         const now = latest.current?.items.find((i) => i.dish_id === item.dish_id && !i.for);
         return send({ dish_id: item.dish_id, quantity: Math.max(0, (now?.quantity ?? 0) + by), mode: "set" });
       }),

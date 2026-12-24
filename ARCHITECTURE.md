@@ -90,6 +90,8 @@ Every token carries one permission, chosen by the user.
 | `tap` (default) | Order after the user approves that exact order on Twiggy |
 | `auto` | Order alone, up to an optional daily limit. The limit is per day so a big order can't be split |
 
+An assistant can cancel only the orders it placed itself.
+
 Tokens from `POST /api/eval/token` are `auto` with no limit, because a test script can't press Approve.
 
 ## Genie: ask or act

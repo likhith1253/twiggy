@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Loading, Masthead, Problem } from "../components/bits";
+import { Alert, Loading, Masthead, Problem, Sheet } from "../components/bits";
 import { DeliveryFields, DietFields, readDiet } from "../components/fields";
 import { Leave } from "../components/leave";
 import { api, type User } from "../lib/api";
@@ -66,7 +66,43 @@ function Form({ user, onUser, onOut }: Props & { user: User }) {
           ? "This is a demo account. Its cart and orders go away when you exit, and you can't get them back."
           : `Logged in as ${user.email}`}
       </p>
-      <Leave user={user} onOut={onOut} />
+      <p className="muted">
+        To answer you, Genie sends your messages, diet, allergies, city and budget to an AI provider (Google or Groq). Your
+        name, email and address are not sent.
+      </p>
+      <div className="row">
+        <Leave user={user} onOut={onOut} />
+        {!isGuest(user) && <DeleteAccount onOut={onOut} />}
+      </div>
     </div>
+  );
+}
+
+function DeleteAccount({ onOut }: Pick<Props, "onOut">) {
+  const [ask, setAsk] = useState(false);
+  const remove = useAction(async () => {
+    await api("/api/me", { method: "DELETE" });
+    onOut();
+  });
+  return (
+    <>
+      <button className="btn small danger" onClick={() => setAsk(true)}>
+        Delete my account
+      </button>
+      {ask && (
+        <Sheet title="Delete your account?" onClose={() => remove.busy || setAsk(false)}>
+          <p>Your profile, orders, chat and connected assistants are deleted now. This can't be undone.</p>
+          <Alert>{remove.error}</Alert>
+          <div className="row">
+            <button className="btn danger" disabled={remove.busy} onClick={() => remove.run()}>
+              Delete everything
+            </button>
+            <button className="btn" disabled={remove.busy} onClick={() => setAsk(false)}>
+              Keep my account
+            </button>
+          </div>
+        </Sheet>
+      )}
+    </>
   );
 }

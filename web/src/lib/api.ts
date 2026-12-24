@@ -12,6 +12,7 @@ export type User = {
 export type Item = {
   dish_id: string;
   name: string;
+  veg_type?: "veg" | "egg" | "nonveg"; // missing in older orders
   quantity: number;
   price: number;
   line_total: number;
@@ -30,7 +31,7 @@ export type Snapshot = Cart & {
   over_budget_by: number;
 };
 export type Preview = Snapshot & { confirmation_id: string; expires_at: string; notes: string[] };
-export type Approval = Snapshot & { asked_by: string | null; approved: boolean; expired: boolean };
+export type Approval = Snapshot & { asked_by: string | null; approved: boolean; expired: boolean; ordered: boolean };
 export type Permission = "cart" | "tap" | "auto";
 export type Receipt = {
   kind: "session" | "assistant";
@@ -105,6 +106,7 @@ const PLAIN: Record<string, string> = {
   EXPIRED: "That price check has expired. Check prices again to continue.",
   CHANGED: "Your cart, a price or your address changed. Check prices again to continue.",
   BAD_CONFIRMATION: "This order can't be confirmed any more. Check prices again to continue.",
+  CANCELLED: "That order was cancelled. Check prices again to order it once more.",
   EMPTY_CART: "Your cart is empty. Add a dish first.",
   TOO_LATE: "The kitchen has already started, so this order can't be cancelled.",
   PAY_CLOSED: "This order is over, so there is nothing left to pay online.",

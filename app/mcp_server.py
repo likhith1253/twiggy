@@ -125,6 +125,9 @@ Item = TypedDict(
     {
         "dish_id": str,
         "name": str,
+        "veg_type": NotRequired[
+            Literal["veg", "egg", "nonveg"]
+        ],  # orders from before 24 Dec lack it
         "quantity": int,
         "price": int,
         "line_total": int,

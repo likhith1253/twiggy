@@ -15,7 +15,8 @@ export function Leave({ user, onOut }: { user: User; onOut: () => void }) {
         const loses = atStake(...(await Promise.all([api<Cart>("/api/cart"), api<Order[]>("/api/orders")])));
         if (loses) return setAsk(loses);
       }
-      await api("/api/logout", { method: "POST" });
+      // Nobody can log in to a demo account again, so it is deleted.
+      await (guest ? api("/api/me", { method: "DELETE" }) : api("/api/logout", { method: "POST" }));
     } catch (e) {
       // 401: another tab already left, or an earlier try worked and only its answer got lost.
       if (!(e instanceof ApiError && e.status === 401)) {

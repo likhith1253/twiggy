@@ -36,15 +36,18 @@ export function Approve({ id }: { id: string }) {
     );
   if (!order) return <Loading what="the order" />;
 
-  const approved = done || order.approved;
-  const closed = order.expired && !approved;
+  const placed = order.ordered;
+  const closed = order.expired && !placed;
+  const approved = (done || order.approved) && !closed && !placed;
   return (
     <div className="page narrow">
       <h1 role="status">
-        {approved ? "Approved" : closed ? "This approval has expired" : declined ? "Not approved" : "Approve this order?"}
+        {placed ? "Already ordered" : approved ? "Approved" : closed ? "This approval has expired" : declined ? "Not approved" : "Approve this order?"}
       </h1>
       <p className="lead">
-        {approved
+        {placed
+          ? "This order has been placed. You can follow it in your orders."
+          : approved
           ? "Go back to your assistant and tell it you approved. It places the order from there, so nothing is ordered until it does."
           : closed
             ? "Nothing was ordered. Ask your assistant to check the price again and send a new link."
@@ -72,7 +75,7 @@ export function Approve({ id }: { id: string }) {
           </ul>
         )}
         <Alert>{approve.error}</Alert>
-        {!approved && !closed && !declined && (
+        {!placed && !approved && !closed && !declined && (
           <div className="decide">
             <button className="btn main big" disabled={approve.busy} onClick={() => approve.run()}>
               Approve {rupees(order.total)}
@@ -83,7 +86,7 @@ export function Approve({ id }: { id: string }) {
           </div>
         )}
       </section>
-      {(approved || closed || declined) && (
+      {(placed || approved || closed || declined) && (
         <Link className="btn" to="/orders">
           See your orders
         </Link>

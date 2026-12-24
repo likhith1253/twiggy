@@ -132,6 +132,8 @@ def update_profile(caller: Caller, changes: dict, new_allergens: tuple | list = 
         if user["diet"] not in DIETS:
             raise Rule("BAD_DIET", f"diet must be one of {', '.join(DIETS)}")
         place = city_centre(conn, user["city"])
+        if user["address"] == f"City centre, {saved['city']}":  # the default follows the city
+            user["address"] = f"City centre, {place['city']}"
         return conn.execute(
             "UPDATE users SET name = %s, diet = %s, allergens = %s, city = %s, address = %s,"
             " lat = %s, lng = %s, budget = %s, profile_done = profile_done OR %s"
@@ -149,6 +151,13 @@ def update_profile(caller: Caller, changes: dict, new_allergens: tuple | list = 
                 caller.id,
             ),
         ).fetchone()
+
+
+def delete_user(caller: Caller) -> None:
+    """Everything that belongs to them goes too: orders, payments, chat, assistants."""
+    with tx() as conn:
+        conn.execute("DELETE FROM users WHERE id = %s", (caller.id,))
+        conn.execute("DELETE FROM events WHERE user_id = %s", (caller.id,))
 
 
 def login(email: str, password: str) -> dict:

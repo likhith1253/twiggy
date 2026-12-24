@@ -143,7 +143,11 @@ def refuse(request: Request, rule: Rule):
         "CHAT_LIMIT": 429,
         "TRY_AGAIN": 503,
     }.get(rule.code, 409)
-    return JSONResponse({"code": rule.code, "message": rule.message, **rule.data}, code)
+    return JSONResponse(
+        {"code": rule.code, "message": rule.message, **rule.data},
+        code,
+        headers={"Retry-After": "5"} if rule.code == "TRY_AGAIN" else None,
+    )
 
 
 @app.exception_handler(DataError)

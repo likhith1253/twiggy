@@ -5,7 +5,7 @@ import { countdown, rupees } from "../lib/format";
 import { useAction } from "../lib/hooks";
 import { rideProgress } from "../lib/ride";
 import { useSky } from "../lib/sky";
-import { Alert, Sign } from "./bits";
+import { Alert, Link, Sign, VegMark } from "./bits";
 import { slipText } from "./pass";
 import { Pay } from "./pay";
 
@@ -21,7 +21,7 @@ export function Bill({ order, art }: { order: Pick<Snapshot, "items" | "total">;
               {i.quantity} ×
             </td>
             <th scope="row">
-              {i.name}
+              {i.veg_type && <VegMark type={i.veg_type} />} {i.name}
               {i.for && <small>for {i.for}</small>}
             </th>
             <td className="num">{rupees(i.line_total)}</td>
@@ -65,7 +65,7 @@ export function PreviewCard(props: {
         <b className="stamp">Ordered</b> You confirmed {rupees(preview.total)}.
       </p>
     );
-  if (state === "declined") return <p className="settled muted">Not ordered. Your cart is still here.</p>;
+  if (state === "declined") return <p className="settled muted">You said not yet.</p>;
 
   const old = state === "stale" || left <= 0;
   return (
@@ -88,7 +88,8 @@ export function PreviewCard(props: {
       {old ? (
         <>
           <p role="status">
-            {left <= 0 ? "This price check has expired." : "Your cart changed after this price check."} Nothing was ordered.
+            {left <= 0 ? "This price check has expired." : "Your cart changed after this price check."} If you already confirmed it, it's in{" "}
+            <Link to="/orders">Your orders</Link>.
           </p>
           <button className="btn main" disabled={busy} onClick={props.onRefresh}>
             Check prices again
@@ -110,7 +111,7 @@ export function PreviewCard(props: {
             </button>
           </div>
           <p className="muted small">
-            Price held for <span className="num">{countdown(left)}</span>. After ordering, pay online or on delivery. No real money moves.
+            Price held for <span className="num">{countdown(left)}</span>. No delivery fee, nothing added later. After ordering, pay online or on delivery. No real money moves.
           </p>
         </>
       )}

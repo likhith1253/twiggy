@@ -159,6 +159,13 @@ def update_me(body: Profile, caller: Session):
     return profile(accounts.update_profile(caller, body.model_dump(exclude_none=True)))
 
 
+@router.delete("/me")
+def delete_me(caller: Session, response: Response):
+    accounts.delete_user(caller)
+    response.delete_cookie(COOKIE)
+    return {"ok": True}
+
+
 @router.get("/assistants")
 def assistants(caller: Session):
     with tx() as conn:

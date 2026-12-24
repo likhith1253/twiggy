@@ -290,10 +290,10 @@ export function Chat({ user }: { user: User }) {
 
   async function confirm(entry: PreviewEntry) {
     if (entry.viaChat) {
-      const ok = await send("yes");
-      // If Genie is down, the same button works without it. The id can't order twice.
-      if (!ok) change((list) => list.map((e) => (isOpen(e) ? { ...e, viaChat: false } : e)));
-      return;
+      if (await send("yes")) return;
+      // Genie may be down, or it ordered and only the reply got lost. Asking again with the same id
+      // settles it, because one id can't order twice.
+      change((list) => list.map((e) => (isOpen(e) ? { ...e, viaChat: false } : e)));
     }
     setBusy(true);
     stick.current = true;
@@ -311,7 +311,7 @@ export function Chat({ user }: { user: User }) {
         );
       await control.refresh();
     } catch (e) {
-      if (e instanceof ApiError && ["EXPIRED", "CHANGED", "BAD_CONFIRMATION"].includes(e.code)) settle("stale");
+      if (e instanceof ApiError && ["EXPIRED", "CHANGED", "BAD_CONFIRMATION", "EMPTY_CART"].includes(e.code)) settle("stale");
       else push({ kind: "problem", text: messageOf(e) });
     }
     setBusy(false);

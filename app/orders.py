@@ -102,6 +102,7 @@ def show(conn, caller: Caller) -> dict:
             {
                 "dish_id": i["id"],
                 "name": i["name"],
+                "veg_type": i["veg_type"],
                 "quantity": i["quantity"],
                 "price": i["price"],
                 "line_total": i["price"] * i["quantity"],
@@ -216,9 +217,12 @@ def snapshot(conn, caller: Caller) -> dict:
     people = [(user["diet"], user["allergens"])] + [
         (i["member_diet"], i["member_allergens"]) for i in items if i["member_id"]
     ]
+    address = user["address"]
+    if user["city"].lower() not in address.lower():  # a street name can exist in two cities
+        address = f"{address}, {user['city']}"
     return {
         **cart,
-        "address": user["address"],
+        "address": address,
         "prep_minutes": max(i["prep_minutes"] for i in items),
         "ride_minutes": ride,
         "eta_minutes": max(i["prep_minutes"] for i in items) + ride,
@@ -254,7 +258,14 @@ def preview(caller: Caller) -> dict:
         snap = snapshot(conn, caller)
         quote = save_quote(conn, caller, snap)
         log(conn, caller.id, caller.label, "previewed", total=snap["total"])
+        again = conn.execute(
+            "SELECT 1 FROM orders WHERE user_id = %s AND cancelled_at IS NULL"
+            " AND placed_at > now() - interval '10 minutes' AND snapshot->'items' = %s LIMIT 1",
+            (caller.id, Jsonb(snap["items"])),
+        ).fetchone()
     notes = []
+    if again:
+        notes.append("You ordered exactly this a few minutes ago. This would be a second order.")
     if snap["over_budget_by"]:
         notes.append(f"This is ₹{snap['over_budget_by']} over the usual budget.")
     if snap["untracked_allergens"]:
@@ -406,8 +417,9 @@ def pending(caller: Caller, confirmation_id: str) -> dict:
     """The exact order the approval page shows."""
     with tx() as conn:
         quote = conn.execute(
-            "SELECT snapshot, approved_at, expires_at, expires_at <= now() AS expired FROM quotes"
-            " WHERE id = %s AND user_id = %s",
+            "SELECT snapshot, approved_at, expires_at, expires_at <= now() AS expired,"
+            " EXISTS (SELECT 1 FROM orders WHERE quote_id = quotes.id) AS ordered"
+            " FROM quotes WHERE id = %s AND user_id = %s",
             (confirmation_id, caller.id),
         ).fetchone()
         asked = conn.execute(
@@ -422,6 +434,7 @@ def pending(caller: Caller, confirmation_id: str) -> dict:
         "asked_by": asked and asked["source"],
         "approved": quote["approved_at"] is not None,
         "expired": quote["expired"],
+        "ordered": quote["ordered"],
         "expires_at": quote["expires_at"].isoformat(),
     }
 
@@ -493,7 +506,7 @@ def track(caller: Caller, order_id: str | None = None) -> dict:
         return describe(find(conn, caller, order_id))
 
 
-def history(caller: Caller, limit: int = 20) -> list[dict]:
+def history(caller: Caller, limit: int = 50) -> list[dict]:
     with tx() as conn:
         rows = conn.execute(
             ORDER_SQL + "WHERE o.user_id = %s ORDER BY o.placed_at DESC LIMIT %s",
@@ -508,6 +521,11 @@ def cancel(caller: Caller, order_id: str) -> dict:
         raise Rule("NOT_ALLOWED", "The user lets this assistant fill the cart but not cancel.")
     with tx() as conn:
         order = find(conn, caller, order_id, lock=True)
+        if caller.kind != "session" and order["token_id"] != caller.token_id:
+            raise Rule(
+                "NOT_ALLOWED",
+                "This assistant didn't place that order. The user can cancel it on Twiggy.",
+            )
         state = status(order)
         if state == "CANCELLED":
             return describe(order)
