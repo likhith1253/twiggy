@@ -112,8 +112,9 @@ def unreadable(request: Request, error: Exception):
 
 
 @app.api_route("/health", methods=["GET", "HEAD"])
-def health():
+async def health():
     # No database call here, so keep-alive pings don't stop Neon from sleeping.
+    # async, so it answers even when every worker thread is busy and Render doesn't restart us.
     return {"status": "ok"}
 
 

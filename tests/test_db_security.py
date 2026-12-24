@@ -224,8 +224,8 @@ def test_guessing_from_many_addresses_is_slowed_down_too(limited, person, monkey
 
 
 def test_a_crowd_logging_in_is_told_to_wait(person, monkeypatch):
-    monkeypatch.setattr(accounts, "HASHING", BoundedSemaphore(1))
-    monkeypatch.setattr(accounts.HASHING, "acquire", lambda timeout: False)
+    monkeypatch.setattr(accounts, "LINE", BoundedSemaphore(1))
+    accounts.LINE.acquire()  # someone is already in line
     r = client().post("/api/login", json={"email": "a@b.co", "password": "x"})
     assert r.status_code == 503 and r.json()["code"] == "TRY_AGAIN"
 

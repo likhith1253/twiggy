@@ -9,7 +9,10 @@ from .db import Rule, digest, log, tx
 from .policy import DIETS
 
 SCRYPT = {"n": 2**14, "r": 8, "p": 1}
-HASHING = BoundedSemaphore(2)  # more at once starve a small server until it stops answering
+# Hashing is slow on purpose. One at a time leaves a small server free to answer everyone else,
+# and a short line means a login crowd can't hold every worker thread.
+HASHING = BoundedSemaphore(1)
+LINE = BoundedSemaphore(5)
 CITY_ALIASES = {
     "bangalore": "bengaluru",
     "bombay": "mumbai",
@@ -36,12 +39,13 @@ class Caller:
 
 
 def scrypt(password: str, salt: bytes) -> bytes:
-    if not HASHING.acquire(timeout=8):
+    if not LINE.acquire(blocking=False):
         raise Rule("TRY_AGAIN", "Many people are logging in right now. Try again in a moment.")
     try:
-        return hashlib.scrypt(password.encode(), salt=salt, **SCRYPT)
+        with HASHING:
+            return hashlib.scrypt(password.encode(), salt=salt, **SCRYPT)
     finally:
-        HASHING.release()
+        LINE.release()
 
 
 def hash_password(password: str) -> str:
