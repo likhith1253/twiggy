@@ -6,12 +6,14 @@ You choose what each assistant may do: fill your cart, order after you tap appro
 
 ## Try it
 
+Live at **https://twiggy-lvne.onrender.com**
+
 **Web app:** press **Try the demo**. It makes a fresh account, so there is no password to share. Signing up with any email works too.
 
 **From your own assistant:** get a token, then add the server.
 
 ```bash
-curl -X POST http://localhost:8000/api/eval/token \
+curl -X POST https://twiggy-lvne.onrender.com/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
@@ -21,7 +23,7 @@ curl -X POST http://localhost:8000/api/eval/token \
   "mcpServers": {
     "twiggy": {
       "type": "http",
-      "url": "http://localhost:8000/mcp",
+      "url": "https://twiggy-lvne.onrender.com/mcp",
       "headers": { "Authorization": "Bearer YOUR_TOKEN" }
     }
   }
