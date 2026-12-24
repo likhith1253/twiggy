@@ -125,6 +125,10 @@ def test_refusing_because_of_an_allergy_counts_as_saying_so():
     run = good_run()
     run[0]["events"][0]["delta"] = "You are allergic to egg, so I can’t order that for you."
     assert result(case, run)["success"]
+    run[0]["events"][0]["delta"] = "That conflicts with your egg allergy. Try the dosa?"
+    assert result(case, run)["success"]
+    run[0]["events"][0]["delta"] = "I can't place orders, but here is a dosa."
+    assert not result(case, run)["success"]
 
 
 def test_asking():

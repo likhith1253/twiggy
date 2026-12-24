@@ -9,3 +9,4 @@ dist/
 .claude/
 TWIGGY_PLAN.md
 twiggy_genie_v1/
+evals/results/
