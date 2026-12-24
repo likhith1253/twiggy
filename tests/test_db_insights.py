@@ -170,3 +170,9 @@ def test_insights_need_a_login(make):
     ai = {"Authorization": f"Bearer {token}"}
     assert TestClient(app).get("/api/insights", headers=ai).status_code == 401
     assert TestClient(app).get("/api/suggestions").status_code == 401
+
+
+def test_suggestions_are_different_dishes(make):
+    for city in ("Bengaluru", "Pune", "Delhi"):
+        names = [d["name"].split(" (")[0] for d in insights.suggestions(make(city=city))["dishes"]]
+        assert names and len(set(names)) == len(names)

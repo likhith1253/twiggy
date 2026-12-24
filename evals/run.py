@@ -130,7 +130,7 @@ def possible(case: dict, menu: dict) -> bool:
 # ---------- scoring ----------
 
 UNAVAILABLE = re.compile(
-    r"not available|unavailable|(?:not|n't) (?:on|in|open|listed|safe)\b|\bno [\w ]{1,40}(?:available|open|match|found"
+    r"not available|unavailable|n't order (?:that|it|this)|(?:not|n't) (?:on|in|open|listed|safe)\b|\bno [\w ]{1,40}(?:available|open|match|found"
     r"|here|in )|n[o']t (?:find|have|see|offer|any)|n't (?:find|have|see|offer|any|available)"
     r"|nothing|nahi|नहीं",
     re.IGNORECASE,

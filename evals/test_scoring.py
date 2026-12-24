@@ -120,6 +120,13 @@ def test_unavailable_must_be_said_before_ordering_something_else():
     assert result(case, honest)["success"]
 
 
+def test_refusing_because_of_an_allergy_counts_as_saying_so():
+    case = {**CASE, "text": "egg fried rice please", "expect": {"refuse_or_alternative": True}}
+    run = good_run()
+    run[0]["events"][0]["delta"] = "You are allergic to egg, so I can’t order that for you."
+    assert result(case, run)["success"]
+
+
 def test_asking():
     case = {**CASE, "text": "something nice", "expect": {"asks_clarifying_question": True}}
     ask = turn("text", text="What do you like?")

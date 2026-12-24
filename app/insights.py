@@ -123,9 +123,13 @@ def suggestions(caller: Caller) -> dict:
         ]
     # The first idea with a dish behind it wins, so the sentence is always true.
     reason, picks = next((o for o in options if o[1]), options[-1])
-    best: dict[str, dict] = {}  # one dish per restaurant
+    best: dict[str, dict] = {}  # one dish per restaurant, and never the same dish twice
+    names = set()
     for d in picks:
-        best.setdefault(d["restaurant_id"], d)
+        name = d["name"].split(" (")[0]  # "Pav Bhaji (Large)" is still Pav Bhaji
+        if d["restaurant_id"] not in best and name not in names:
+            best[d["restaurant_id"]] = d
+            names.add(name)
     return {
         "reason": reason,
         "weather": sky,

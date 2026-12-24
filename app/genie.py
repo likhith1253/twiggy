@@ -529,7 +529,7 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
                 turn.write(event["delta"])
         turn.usage.append({k: event[k] for k in ("provider", "model", "usage")})
         if event["text"] and not live and not corrected:
-            turn.write(without_questions(event["text"]))
+            turn.write(only_facts(event["text"]))
         if not (event["tool_calls"] or turn.changed or corrected) and CLAIM.search(event["text"]):
             # Models sometimes say "Added" without calling the tool, and the cart stays empty.
             corrected = True
@@ -567,8 +567,13 @@ CLAIM = re.compile(
 )
 
 
-def without_questions(text: str) -> str:
-    return " ".join(s for s in re.split(r"(?<=[.!?।\n])\s+", text) if not s.endswith("?"))
+def only_facts(text: str) -> str:
+    """Leaves out questions, since the preview asks the only one that matters, and any sentence
+    that calls a dish safe, since menus can be wrong."""
+    sentences = re.split(r"(?<=[.!?।\n])\s+", text)
+    return " ".join(
+        s for s in sentences if not s.endswith("?") and not re.search(r"\bsafe\b", s, re.IGNORECASE)
+    )
 
 
 async def use_tool(turn: Turn, client: Client, call: dict) -> str:

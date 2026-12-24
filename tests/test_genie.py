@@ -340,3 +340,8 @@ def test_the_screen_gets_only_dishes_that_fit():
     for data in (menu, search):
         shown = genie.for_screen(data, ["egg"])["dishes"]
         assert [(d["id"], d["restaurant"]) for d in shown] == [("D2", "Roll Corner")]
+
+
+def test_never_calls_a_dish_safe():
+    text = "I picked the Chettinad Chicken. It is safe for your allergy. Want more?"
+    assert genie.only_facts(text) == "I picked the Chettinad Chicken."
