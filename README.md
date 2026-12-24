@@ -78,7 +78,7 @@ Open http://localhost:8000.
 |---|---|
 | `DATABASE_URL` | Postgres connection string |
 | `PUBLIC_URL` | The address people open. Used in approval links and sign in |
-| `GEMINI_API_KEY`, `GROQ_API_KEY` | One is enough. With both, Gemini answers when Groq is busy |
+| `GEMINI_API_KEY`, `GROQ_API_KEY` | One is enough. With both, Genie has five models to fall back on when one is busy or out of quota |
 | `REDIS_URL` | Optional. Shares rate limits between several servers |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Turns on Continue with Google. The redirect address to register is `PUBLIC_URL/api/auth/google/callback` |
 | `PAYMENT_WEBHOOK_SECRET` | Optional. The key a bank signs its messages with |

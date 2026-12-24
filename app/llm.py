@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator
 import httpx
 
 logger = logging.getLogger(__name__)
-PROVIDERS = {
+PROVIDERS = {  # each model has its own free daily quota, so five models last longer than two
     "gemini": {
         "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         "key": "GEMINI_API_KEY",
@@ -21,7 +21,17 @@ PROVIDERS = {
         "key": "GROQ_API_KEY",
         "model": ("GROQ_MODEL", "openai/gpt-oss-120b"),
     },
-    "groq_small": {  # Groq counts each model's free quota separately
+    "gemini_flash": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "key": "GEMINI_API_KEY",
+        "model": ("GEMINI_FLASH_MODEL", "gemini-3-flash-preview"),
+    },
+    "groq_qwen": {
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "key": "GROQ_API_KEY",
+        "model": ("GROQ_QWEN_MODEL", "qwen/qwen3.8-27b"),
+    },
+    "groq_small": {
         "url": "https://api.groq.com/openai/v1/chat/completions",
         "key": "GROQ_API_KEY",
         "model": ("GROQ_SMALL_MODEL", "openai/gpt-oss-20b"),
@@ -50,7 +60,8 @@ class Unavailable(Exception):
 async def stream(messages: list[dict], tools: list[dict] | None = None) -> AsyncIterator[dict]:
     """Yields {"type": "text", "delta"} pieces, then one {"type": "final"} with the text, the tool
     calls, the token usage and who answered. Changes provider only while no text has been sent."""
-    wanted = os.environ.get("LLM_PROVIDERS", "groq,gemini,groq_small").split(",")
+    order = "groq,gemini,groq_qwen,gemini_flash,groq_small"
+    wanted = os.environ.get("LLM_PROVIDERS", order).split(",")
     names = [n.strip() for n in wanted if n.strip() in PROVIDERS]
     names = [n for n in names if os.environ.get(PROVIDERS[n]["key"])]
     if not names:
@@ -167,7 +178,7 @@ def adapt(messages: list[dict], provider: str) -> list[dict]:
             calls = [dict(c) for c in m["tool_calls"]]
             for call in calls:
                 extra = call.pop("extra_content", None)
-                if provider == "gemini":
+                if provider.startswith("gemini"):
                     call["extra_content"] = extra or NO_SIGNATURE
             m = {**m, "tool_calls": calls}
         out.append(m)

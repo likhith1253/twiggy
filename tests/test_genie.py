@@ -307,6 +307,16 @@ def test_tool_calls_are_put_together_and_signatures_go_only_to_gemini(providers)
     assert for_gemini[0]["extra_content"] == signed
     assert for_gemini[1]["extra_content"] == llm.NO_SIGNATURE
     assert not any("extra_content" in c for c in for_groq)
+    assert llm.adapt(message, "gemini_flash")[0]["tool_calls"] == for_gemini
+
+
+def test_every_model_gets_a_turn_with_only_two_keys(providers, monkeypatch):
+    monkeypatch.delenv("LLM_PROVIDERS")
+    busy = httpx.Response(429)
+    seen = providers({"gemini": busy, "groq": busy})
+    with pytest.raises(llm.LLMError, match="busy"):
+        asyncio.run(collect())
+    assert len({body["model"] for _, body in seen}) == len(llm.PROVIDERS)
 
 
 @pytest.mark.parametrize("text", ["yes 👎", "ok ❌", "haan 🚫", "ha ha", "ok？", "हाँ ❌", "yes?"])
