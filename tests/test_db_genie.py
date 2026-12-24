@@ -430,3 +430,34 @@ def test_a_failed_change_never_shows_the_old_order_for_a_yes(user, model):
     assert "preview" not in got and "not in your cart" in me.text
     me.say("yes")
     assert me.get("orders") == []
+
+
+@pytest.mark.parametrize("reply", ["yes?", "ok ❌", "yes, but make it two"])
+def test_only_a_clear_yes_orders(user, model, reply):
+    model([("add_to_cart", {"dish_id": DOSA})], "Here.", "Let me check.")
+    me = user()
+    shown = me.say("get me a masala dosa")["preview"]["preview"]["confirmation_id"]
+    me.say(reply, confirmation_id=shown)
+    assert me.get("orders") == []
+
+
+def test_every_allergy_in_a_list_is_saved(user, model):
+    model("Okay.")
+    me = user()
+    me.say("I'm allergic to peanuts, soy and milk. Get me a masala dosa")
+    assert len(me.get("me")["allergens"]) == 3
+
+
+def test_a_price_with_a_comma_limits_the_search(user, model):
+    model([("search_restaurants", {"query": "dosa"})], "Here.")
+    got = user().say("a dosa under ₹1,500")
+    assert got["tool_start"]["args"]["max_price"] == 1500
+
+
+def test_a_yes_to_another_question_does_not_order_the_old_card(user, model):
+    model([("add_to_cart", {"dish_id": DOSA})], "Here.", "Shall I empty your cart?", "Okay.")
+    me = user()
+    shown = me.say("get me a masala dosa")["preview"]["preview"]["confirmation_id"]
+    me.say("something milder", confirmation_id=shown)
+    me.say("yes", confirmation_id=shown)
+    assert me.get("orders") == []

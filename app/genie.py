@@ -459,7 +459,8 @@ async def answer(turn: Turn, shown: str | None) -> None:
     cart = await run_in_threadpool(orders.view_cart, turn.caller)
     turn.lines = len(cart["items"])
 
-    if is_yes(turn.message) and (pending or shown):
+    # A yes right after a question answers that question, not an older card still on the screen.
+    if is_yes(turn.message) and (pending or (shown and not asked_before)):
         # The card on screen may also come from the cart's own Review button.
         return await confirm(turn, shown or pending)
     if pending and is_no(turn.message):
@@ -739,7 +740,10 @@ def straight_quotes(text: str) -> str:
 
 class Message(BaseModel):
     message: Annotated[
-        str, Field(min_length=1, max_length=1000), AfterValidator(storable), AfterValidator(plain)
+        str,
+        Field(min_length=1, max_length=1000),
+        AfterValidator(storable),
+        AfterValidator(straight_quotes),
     ]
     confirmation_id: str | None = None  # the preview on the user's screen when they said yes
 

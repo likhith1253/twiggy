@@ -95,8 +95,11 @@ The model searches and fills the cart. Plain code makes the decisions that matte
 | Speed | 170 to 265 requests a second |
 | Double orders, unsafe dishes, errors | 0 |
 
+On the live site, 60 people at once got all 720 requests answered, again with no double orders, unsafe dishes or errors.
+
 - **The menu is cached in memory** and copied again every minute. Search used to read 500 dishes from Postgres each time. The cache is only for browsing: the cart, the preview and the order always read the database, so a restaurant that just closed can't be ordered from.
 - **Redis holds the rate limits**, because counts must be shared when there is more than one server. The menu isn't in Redis: a copy in the same process is faster than a network call. If Redis is down, each server counts for itself and ordering continues.
+- **Password checks wait in a short line.** Hashing is slow on purpose. When 45 people logged in at once, the waiting logins held every worker thread, `/health` got no answer and Render restarted the app. Now one password is checked at a time, five can wait, the rest are told to try again, and `/health` needs no worker thread. On the live site the same burst then got 13 answers and 32 quick "try again" replies, and `/health` kept answering in under 0.6 s.
 - **Tokens are never cached**, so disconnecting an assistant works at once.
 - **AI quota is the scarcest thing here.** A provider over its limit is skipped until its limit resets and the next one answers. Each person gets 100 chats a day.
 
@@ -108,7 +111,7 @@ The model searches and fills the cart. Plain code makes the decisions that matte
 | SQL injection | Values always travel as parameters, never inside the SQL text |
 | Text planted in a restaurant's description | Descriptions never leave the database, and the model has no tool that orders |
 | Talking the model into a purchase | Its token is `cart`. Only a yes matched by code, or a tap, places an order |
-| Password guessing | 20 tries a minute, scrypt, and the same reply and timing for unknown emails |
+| Password guessing | 20 tries a minute per address and 10 per account, scrypt, and the same reply and timing for unknown emails |
 | Stolen database | Tokens and passwords are stored as hashes |
 | Fake sign-in pages and redirects | Redirect addresses must match exactly, use https and hold no user name. The consent page shows where you will be sent |
 | Other sites acting as you | SameSite cookies, JSON-only bodies, no CORS, and pages can't be framed |

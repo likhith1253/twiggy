@@ -203,6 +203,7 @@ export function Chat({ user }: { user: User }) {
     const open = entries?.find(isOpen); // so a yes can only mean the card on this screen
     let reply = "";
     let finished = false;
+    let settled = false; // this reply showed a card or placed the order
     let failed = "";
     function handle(f: Frame) {
       if (f.type === "text") {
@@ -225,8 +226,13 @@ export function Chat({ user }: { user: User }) {
           ),
         );
       else if (f.type === "cart") control.show(f.cart).forEach(flyToTiffin);
-      else if (f.type === "preview") showPreview(f.preview, true);
-      else if (f.type === "order") showOrder(f.order);
+      else if (f.type === "preview") {
+        settled = true;
+        showPreview(f.preview, true);
+      } else if (f.type === "order") {
+        settled = true;
+        showOrder(f.order);
+      }
       else if (f.type === "error") failed = f.message;
       else if (f.type === "done") finished = true;
     }
@@ -252,6 +258,8 @@ export function Chat({ user }: { user: User }) {
     change((list) =>
       list.map((e) => (e.kind === "genie" ? { ...e, parts: e.parts.map((p) => (p.type === "tool" && p.ok === undefined ? { ...p, ok: false } : p)) } : e)),
     );
+    // Genie moved on to something else, so the old card must not take a later yes.
+    if (!failed && !settled) settle(/^no\b/i.test(message.trim()) ? "declined" : "stale");
     if (failed) {
       push({ kind: "problem", text: failed });
       // Sending again by itself could add the same dish twice, so the person decides.
