@@ -19,6 +19,7 @@ from starlette.applications import Starlette
 
 from . import accounts, catalog, orders
 from .accounts import Caller
+from .catalog import CUISINES
 from .db import Rule
 
 # Render sets RENDER_EXTERNAL_URL itself, so a deploy works even without PUBLIC_URL.
@@ -206,7 +207,7 @@ def search_restaurants(
         Text,
         Field(description="Words from a dish, restaurant or cuisine name, like 'paneer biryani'"),
     ] = "",
-    cuisine: Annotated[Text | None, Field(description="Exact cuisine, like 'North Indian'")] = None,
+    cuisine: Annotated[Text | None, Field(description=f"One of: {', '.join(CUISINES)}")] = None,
     veg_only: bool = False,
     max_price: Annotated[int | None, Field(description="Rupees for one dish")] = None,
     min_rating: Annotated[float | None, Field(description="Restaurant rating, 0 to 5")] = None,
@@ -347,7 +348,11 @@ ALIASES = {
         "eta": "max_eta_minutes",
         "max_eta": "max_eta_minutes",
     },
-    "add_to_cart": {"qty": "quantity", "count": "quantity"},
+    "add_to_cart": {"qty": "quantity", "count": "quantity", "id": "dish_id"},
+    "get_menu": {"id": "restaurant_id"},
+    "place_order": {"id": "confirmation_id"},
+    "track_order": {"id": "order_id"},
+    "cancel_order": {"id": "order_id"},
 }
 
 
@@ -367,16 +372,17 @@ class Tokens:
 
 class TwiggyServer(MCPServer):
     async def call_tool(self, name, arguments, context=None):
-        if name in ALIASES:
-            arguments = {ALIASES[name].get(k, k): v for k, v in arguments.items()}
+        if tool := self._tool_manager.get_tool(name):
+            other = ALIASES.get(name, {})
+            arguments = {other.get(k, k): v for k, v in arguments.items()}
             # An input we silently ignored would look like it had worked.
-            known = self._tool_manager.get_tool(name).parameters["properties"]
+            known = tool.parameters.get("properties", {})
             if name == "add_to_cart":
                 arguments.pop("restaurant_id", None)  # the dish already decides the restaurant
             if unknown := sorted(set(arguments) - set(known)):
                 raise ToolError(
                     f"BAD_INPUT: No input called {', '.join(unknown)[:200]}. Use"
-                    f" {', '.join(known)}. Diet and allergens come from the user's profile."
+                    f" {', '.join(known) or 'no inputs'}. Diet and allergens come from the user's profile."
                 )
         try:
             return await super().call_tool(name, arguments, context)

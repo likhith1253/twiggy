@@ -74,10 +74,11 @@ def upsert(cur: psycopg.Cursor, table: str, rows: list[Row]) -> None:
 
 def load(url: str) -> None:
     restaurants, dishes = read()
-    # One transaction: either everything loads or nothing does.
     with psycopg.connect(url) as conn, conn.cursor() as cur:
         cur.execute((Path(__file__).parent / "schema.sql").read_text())
         cur.execute((Path(__file__).parent / "views.sql").read_text())
+        conn.commit()  # these lock whole tables, so the running app must not wait for the rest
+        # One transaction: either the whole menu loads or none of it.
         upsert(cur, "restaurants", restaurants)
         upsert(cur, "dishes", dishes)
         # Previews nobody ordered and old logins are of no use any more.
@@ -88,6 +89,10 @@ def load(url: str) -> None:
             " WHERE s.confirms = q.id)"
         )
         cur.execute("DELETE FROM oauth_grants WHERE expires_at < now()")
+        cur.execute(
+            "DELETE FROM tokens WHERE least(expires_at, revoked_at) < now() - interval '30 days'"
+        )
+        cur.execute("DELETE FROM events WHERE kind = 'search' AND at < now() - interval '90 days'")
     print(f"loaded {len(restaurants)} restaurants and {len(dishes)} dishes")
 
 

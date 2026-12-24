@@ -23,7 +23,12 @@ def pool() -> ConnectionPool:
         os.environ["DATABASE_URL"],
         min_size=2,
         max_size=int(os.environ.get("DB_CONNECTIONS", "8")),
-        kwargs={"row_factory": dict_row},
+        timeout=10,  # then the visitor gets a clear "try again" instead of waiting half a minute
+        kwargs={
+            "row_factory": dict_row,
+            "connect_timeout": 5,
+            "tcp_user_timeout": 10_000,  # give up on a database that stopped answering
+        },
         check=ConnectionPool.check_connection,  # Neon drops connections when it sleeps
         open=True,
     )

@@ -17,4 +17,4 @@ RUN useradd app
 USER app
 ENV PATH="/srv/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 # Loading the menu again is safe, so every start also applies new tables.
-CMD python -m app.ingest && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*' --timeout-keep-alive 75
+CMD python -m app.ingest && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*' --timeout-keep-alive 75 --no-access-log

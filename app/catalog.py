@@ -1,3 +1,4 @@
+import logging
 import math
 import re
 import time
@@ -5,10 +6,13 @@ from collections import defaultdict
 from functools import lru_cache
 from threading import Lock
 
+import psycopg
+
 from .accounts import Caller
 from .db import Rule, log, tx
 from .policy import problems, untracked
 
+logger = logging.getLogger(__name__)
 ROAD_FACTOR, KMPH = 1.3, 25  # roads are longer than a straight line, scooters average 25 km/h
 
 
@@ -57,6 +61,28 @@ def load_catalogue(minute: int) -> dict:
 
 
 SPELLINGS = {"biriyani": "biryani", "briyani": "biryani", "biriani": "biryani"}
+# Dish words in Hindi script, as voice typing writes them.
+HINDI = """
+बिरयानी biryani|बिरियानी biryani|डोसा dosa|दोसा dosa|मसाला masala|मैसूर mysore|इडली idli
+सांभर sambar|सांबर sambar|वड़ा vada|वडा vada|मेदु medu|पाव pav|भाजी bhaji|पराठा paratha|परांठा paratha
+आलू aloo|भेल bhel|पानी pani|पूरी puri|पुरी puri|बटर butter|चिकन chicken|मटन mutton|अंडा egg|एग egg
+पनीर paneer|कढ़ाई kadai|कड़ाही kadai|टिक्का tikka|सलाद salad|चिल्ली chilli|चिली chilli|छोले chole
+भटूरे bhature|दाल dal|मखनी makhani|मछली fish|फिश fish|फ्राई fry|फ्राइड fried|राइस rice|चावल rice
+जीरा jeera|लेमन lemon|गुलाब gulab|जामुन jamun|रसमलाई rasmalai|खिचड़ी khichdi|उपमा upma|रवा rava
+रोगन rogan|जोश josh|थाली thali|वेज veg|दम dum|नूडल्स noodle|हक्का hakka|मंचूरियन manchurian
+झींगा prawn|प्रॉन prawn|करी curry|केकड़ा crab|रोल roll|चाट chaat|दाबेली dabeli|चिक्की chikki
+हैदराबादी hyderabadi|शेजवान schezwan|ब्राउनी brownie|चॉकलेट chocolate"""
+SPELLINGS |= dict(pair.split() for pair in HINDI.strip().replace("\n", "|").split("|"))
+CUISINES = (
+    "Biryani",
+    "Chinese",
+    "Desserts",
+    "Healthy",
+    "North Indian",
+    "Seafood",
+    "South Indian",
+    "Street Food",
+)
 FILLER = set(
     "a an the for of me us my i want get give some something anything food dish dishes meal meals"
     " please one two three four people person lunch dinner breakfast light nice good order".split()
@@ -65,7 +91,7 @@ FILLER = set(
 
 @lru_cache(maxsize=10_000)
 def words(text: str) -> tuple[str, ...]:
-    found = [w.removesuffix("s") for w in re.findall(r"[a-z0-9]+", text.lower())]
+    found = [w.removesuffix("s") for w in re.findall(r"[a-z0-9]+|[\u0900-\u097f]+", text.lower())]
     return tuple(SPELLINGS.get(w, w) for w in found)
 
 
@@ -144,18 +170,21 @@ def search(
     }
     if not found:
         result["suggestions"] = relax(city, active, user, result)
-    with tx() as conn:
-        log(
-            conn,
-            user["id"],
-            caller.label,
-            "search",
-            query=query,
-            filters=sorted(active),
-            city=user["city"],
-            cuisine=cuisine,
-            found=len(found),
-        )
+    try:
+        with tx() as conn:
+            log(
+                conn,
+                user["id"],
+                caller.label,
+                "search",
+                query=query,
+                filters=sorted(active),
+                city=user["city"],
+                cuisine=cuisine,
+                found=len(found),
+            )
+    except psycopg.Error:  # statistics must never cost anyone their search
+        logger.exception("search was not logged")
     return result
 
 
@@ -188,7 +217,10 @@ def relax(city: list[dict], active: dict, user: dict, result: dict) -> list[str]
     """Which single change would give results? Never suggests an unsafe dish."""
     tips = []
     if "query" in active and not any(active["query"](d) for d in city):
-        tips.append(f"No menu in {user['city']} has this dish. Tell the user, then offer another.")
+        tips.append(
+            f"No menu in {user['city']} has this dish. Tell the user, then offer another."
+            " Menus use English letters."
+        )
     if result["hidden_for_diet_or_allergens"]:
         tips.append("Matching dishes exist, but none fit this user's diet and allergens.")
     if result["hidden_because_closed"]:

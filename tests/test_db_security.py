@@ -6,6 +6,7 @@ from threading import BoundedSemaphore
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg import OperationalError
 
 from app import accounts, api, catalog, genie, limits, orders, policy
 from app.db import tx
@@ -308,3 +309,54 @@ def test_logout_ends_live_streams(make, monkeypatch):
         return False
 
     assert asyncio.run(watch())
+
+
+# ---------- when things break ----------
+
+
+def test_a_dead_database_gives_a_clear_answer(person, monkeypatch):
+    browser = person()
+
+    def dead():
+        raise OperationalError("connection refused at 10.0.0.1")
+
+    monkeypatch.setattr("app.main.tx", dead)
+    monkeypatch.setattr(accounts, "tx", dead)
+    for path in ("/ready", "/api/me"):
+        r = browser.get(path)
+        assert r.status_code == 503 and r.json()["code"] == "TRY_AGAIN", r.text
+        assert "10.0.0.1" not in r.text and r.headers["retry-after"]
+    assert browser.get("/health").status_code == 200
+
+
+def test_every_error_has_a_code_a_message_and_an_id(person):
+    browser = person()
+    wrong = browser.post("/api/cart", json={"dish_id": 5})
+    for r in (client().get("/api/me"), wrong, browser.get("/api/menu/R999")):
+        assert r.status_code >= 400 and r.json()["code"] and r.json()["message"], r.text
+        assert r.headers["x-request-id"]
+
+
+def test_search_works_when_statistics_cannot_be_saved(person, monkeypatch):
+    def full(*args, **data):
+        raise OperationalError("disk full")
+
+    browser = person()
+    monkeypatch.setattr(catalog, "log", full)
+    assert browser.get("/api/search?query=dosa").json()["total_matches"] > 0
+
+
+def test_hindi_script_finds_the_same_dishes(person):
+    browser = person()
+    found = [
+        browser.get("/api/search", params={"query": q}).json()
+        for q in ("masala dosa", "मसाला डोसा")
+    ]
+    assert found[0]["total_matches"] == found[1]["total_matches"] > 0
+    assert browser.get("/api/search", params={"query": "पिज़्ज़ा"}).json()["total_matches"] == 0
+
+
+def test_cuisines_listed_for_assistants_match_the_menu(database):
+    with tx() as conn:
+        rows = conn.execute("SELECT DISTINCT cuisine FROM restaurants ORDER BY 1").fetchall()
+    assert tuple(r["cuisine"] for r in rows) == catalog.CUISINES

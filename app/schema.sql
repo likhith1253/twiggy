@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS tokens (
     expires_at timestamptz,
     revoked_at timestamptz
 );
+CREATE INDEX IF NOT EXISTS tokens_user ON tokens (user_id);
 
 CREATE TABLE IF NOT EXISTS group_orders (
     code         text PRIMARY KEY,
@@ -63,6 +64,7 @@ CREATE TABLE IF NOT EXISTS group_orders (
     created_at   timestamptz NOT NULL DEFAULT now(),
     closed_at    timestamptz
 );
+CREATE INDEX IF NOT EXISTS group_orders_host ON group_orders (host_id);
 
 CREATE TABLE IF NOT EXISTS group_members (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -111,8 +113,9 @@ CREATE TABLE IF NOT EXISTS orders (
     cancelled_at  timestamptz
 );
 CREATE INDEX IF NOT EXISTS orders_user ON orders (user_id, placed_at DESC);
+CREATE INDEX IF NOT EXISTS orders_token ON orders (token_id, placed_at); -- the daily limit
 
--- Append only: nothing updates or deletes these rows.
+-- Append only. Searches older than 90 days are cleared when the app starts.
 CREATE TABLE IF NOT EXISTS events (
     id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     at      timestamptz NOT NULL DEFAULT now(),
@@ -137,6 +140,7 @@ CREATE TABLE IF NOT EXISTS oauth_grants (
     data       jsonb NOT NULL,
     expires_at timestamptz NOT NULL
 );
+CREATE INDEX IF NOT EXISTS oauth_grants_token ON oauth_grants (token_id);
 
 -- One Genie conversation per user.
 CREATE TABLE IF NOT EXISTS chats (

@@ -86,6 +86,15 @@ def weather(city: str) -> dict | None:
     return seen
 
 
+def weather_now(city: str) -> str:
+    """For Genie's prompt. Uses the forecast the page already loaded, so a reply never waits."""
+    until, seen = forecasts.get(city, (0, None))
+    if not seen or time.monotonic() > until:
+        return ""
+    rain = ", raining" if seen["raining"] else ""
+    return f" Weather: {seen['temperature_c']:.0f}°C{rain}."
+
+
 def meal_now(now: datetime | None = None) -> tuple[str, str]:
     hour = (now or datetime.now(UTC)).astimezone(INDIA).hour
     # Before 5 it is still last night.

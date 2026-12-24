@@ -121,8 +121,11 @@ def eval_token(body: EvalUser):
 
 @router.post("/signup")
 def signup(body: Signup, response: Response):
+    fields = body.model_dump()
+    # Slow on purpose, so it is done before a database connection is taken.
+    fields["password_hash"] = accounts.hash_password(fields.pop("password"))
     with tx() as conn:
-        user = accounts.create_user(conn, **body.model_dump())
+        user = accounts.create_user(conn, **fields)
     return start_session(response, user)
 
 

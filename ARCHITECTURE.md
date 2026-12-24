@@ -138,7 +138,7 @@ erDiagram
 ```
 
 - `quotes` are the previews. The id is the confirmation id, and the snapshot is what the user agreed to.
-- `events` is append-only and written in the same transaction as the change it records. The insights page is four SQL views over it.
+- `events` is append-only (searches are kept for 90 days) and written in the same transaction as the change it records. The insights page is four SQL views over it.
 - Tokens are stored as SHA-256 hashes, passwords as scrypt.
 
 ## Things in the dataset that shaped the rules

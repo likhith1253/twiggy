@@ -467,7 +467,15 @@ export function Chat({ user }: { user: User }) {
               }
             }}
           />
-          <Voice onText={setText} />
+          <Voice
+            onText={setText}
+            onEnd={(words) => {
+              // Hands-free when replies are read aloud. An order on the screen still needs a tap or a typed yes.
+              if (!aloud || entries?.some(isOpen)) return;
+              setText("");
+              void send(words);
+            }}
+          />
           <button className="round send" aria-label="Send" disabled={busy || !text.trim()}>
             <Icon name="send" />
           </button>
@@ -483,7 +491,7 @@ export function Chat({ user }: { user: User }) {
                   if (!e.target.checked) speechSynthesis.cancel();
                 }}
               />
-              Read replies aloud
+              Hands-free voice
             </label>
           )}
           {!!entries?.length && (

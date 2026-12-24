@@ -21,7 +21,9 @@ from pydantic import AfterValidator, BaseModel, Field
 from . import accounts, llm, orders
 from .accounts import Caller
 from .api import Session
+from .catalog import catalogue
 from .db import Rule, digest, log, tx
+from .insights import usual, weather_now
 from .mcp_server import storable
 from .policy import expand, lookup, problems
 
@@ -45,7 +47,7 @@ SHOWN = {
 PROMPT = """You are Genie, the food ordering assistant of Twiggy. Prices are in rupees.
 
 User: {name}. Diet: {diet}. Allergies: {allergens}. City: {city}. Usual budget: ₹{budget}.
-Time in India: {time}. Usual dishes: {usual}.
+Time in India: {time}.{weather} Usual dishes: {usual}.
 Cart now: {cart}
 Found last time: {found}
 
@@ -221,9 +223,14 @@ def limits(text: str) -> dict:
         r"\b(?:under|below|less than|within|max|maximum|upto|up to|budget|budget of|budget is)"
         r" (?:₹|rs\.?|inr)? ?(\d{2,5})(?!\d| ?-?min| ?rating)",
         text,
-    ) + re.findall(r"(\d{2,5}) ?(?:rs|rupees|rupaye)? (?:ke andar|se kam|tak|or less)\b", text)
+    ) + re.findall(
+        r"(\d{2,5}) ?(?:rs|rupees|rupaye)? (?:(?:ke andar|se kam|tak|or less)\b|के अंदर|से कम|तक)",
+        text,
+    )
     minutes = re.findall(r"\b(\d{1,3}) ?-?min", text)
-    spicy = re.search(rf"\b{SPICY}\b", text)
+    spicy = re.search(rf"\b{SPICY}\b", text) or (
+        re.search(r"तीख|मसालेदार|स्पाइसी", text) and not re.search(r"कम|नहीं|मत|बिना|ना ", text)
+    )
     return {
         **({"max_price": int(prices[-1])} if prices else {}),
         **({"max_eta_minutes": int(minutes[-1])} if minutes else {}),
@@ -356,14 +363,6 @@ def forget(secret: str) -> None:
         conn.execute("DELETE FROM tokens WHERE hash = %s", (digest(secret),))
 
 
-def usual(caller: Caller) -> list[dict]:
-    try:
-        from .insights import usual as past
-    except ImportError:
-        return []
-    return past(caller)
-
-
 # ---------- one turn ----------
 
 
@@ -380,7 +379,7 @@ class Turn:
         self.failed = False  # a dish was refused, so the cart is not what the user asked for
         self.lines = 0  # different dishes in the cart when the message came
         self.preview: dict | None = None
-        self.avoid: list[str] = []
+        self.avoid: list[str] = []  # foods to leave out, for this order only
         self.limits: dict = {}
 
     @property
@@ -419,6 +418,7 @@ class Turn:
             "tools": self.tools,
             "asked": self.asked,
             "found": self.found,
+            "avoid": self.avoid,
             "preview": self.preview,
         }
 
@@ -426,7 +426,12 @@ class Turn:
 async def ask_to_order(turn: Turn) -> None:
     """Show a fresh preview and wait. Only this and a second yes leave something to confirm."""
     try:
-        turn.show(await run_in_threadpool(orders.preview, turn.caller), "ask_order")
+        preview = await run_in_threadpool(orders.preview, turn.caller)
+        asked = turn.limits.get("max_price")
+        if asked and preview["total"] > asked:
+            over = preview["total"] - asked
+            preview["notes"].append(f"This is ₹{over} over the ₹{asked} you asked for.")
+        turn.show(preview, "ask_order")
     except Rule as rule:
         turn.explain(rule)
 
@@ -446,7 +451,7 @@ async def confirm(turn: Turn, confirmation_id: str) -> None:
         second = result["confirmation_id"]
         order = await run_in_threadpool(orders.pending, turn.caller, second)
         return turn.show({**order, "confirmation_id": second, "notes": []}, "ask_again")
-    order = result["order"]
+    order, turn.avoid = result["order"], []
     turn.emit({"type": "order", "order": order})
     turn.say("placed", restaurant=order["restaurant"]["name"], eta=order["minutes_left"])
 
@@ -458,6 +463,7 @@ async def answer(turn: Turn, shown: str | None) -> None:
     turn.hindi = turn.hindi or is_hindi(before)
     cart = await run_in_threadpool(orders.view_cart, turn.caller)
     turn.lines = len(cart["items"])
+    turn.avoid = turn.last.get("avoid") or []  # a friend's allergy lasts until the order is placed
 
     # A yes right after a question answers that question, not an older card still on the screen.
     if is_yes(turn.message) and (pending or (shown and not asked_before)):
@@ -469,7 +475,8 @@ async def answer(turn: Turn, shown: str | None) -> None:
     # An answer to our question belongs to the request before it.
     request = f"{before}. {turn.message}" if asked_before else turn.message
     turn.limits = limits(request)
-    mine, turn.avoid = allergies(request)
+    mine, avoid = allergies(request)
+    turn.avoid = list(dict.fromkeys([*turn.avoid, *avoid]))
     if turn.last.get("text") in SAY["ask_allergy"]:
         mine += [f for f in foods(turn.message.lower(), trust_first=True) if f not in mine]
     known = expand(turn.caller.user["allergens"])
@@ -612,6 +619,9 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
     if name == "preview_order":
         turn.checkout = True
         ok, data = True, "The app shows the preview now."
+    elif name == "add_to_cart" and (why := clash(args, turn.avoid)):
+        ok = False
+        data = f"LEFT_OUT: This dish {why}, which the user asked to keep out of this order."
     else:
         try:
             result = await client.call_tool(name, args)
@@ -650,6 +660,16 @@ def may_replace(turn: Turn) -> bool:
     """Emptying the cart needs the user's word: they said so, or they are answering a question."""
     said = re.search(r"\b(?:replace|instead|empty|clear|start over|hata)\b", turn.message.lower())
     return bool(said or turn.last.get("asked"))
+
+
+def clash(args: dict, avoid: list[str]) -> str:
+    """Why this dish breaks what the user asked to leave out. Taking a dish away is always fine."""
+    if not avoid or args.get("quantity") == 0:
+        return ""
+    wanted = str(args.get("dish_id", "")).strip().upper()
+    shops = catalogue()["shops"].values()
+    dish = next((d for shop in shops for d in shop if d["id"] == wanted), None)
+    return ", ".join(problems(dish, "nonveg", avoid)) if dish else ""
 
 
 def fits(dish: dict, avoid: list[str]) -> bool:
@@ -722,6 +742,7 @@ def system_prompt(turn: Turn, cart: dict, asked_before: bool) -> dict:
         city=user["city"],
         budget=user["budget"],
         time=datetime.now(INDIA).strftime("%A %H:%M"),
+        weather=weather_now(user["city"]),
         usual=", ".join(f"{d['name']} ({d['dish_id']})" for d in usual(turn.caller)) or "none yet",
         cart=f"{'; '.join(items)}. Total ₹{cart['total']}" if items else "empty",
         found=turn.last.get("found") or "nothing",
@@ -807,7 +828,12 @@ def find_llm_error(error: BaseException) -> llm.LLMError | None:
 @router.post("")
 async def chat(body: Message, caller: Session):
     refuse_if_busy(caller)
-    await run_in_threadpool(count_chat, caller)
+    busy[caller.id] = True  # before the first await, or a double tap would start two turns
+    try:
+        await run_in_threadpool(count_chat, caller)
+    except BaseException:
+        busy.pop(caller.id, None)
+        raise
     queue: asyncio.Queue = asyncio.Queue()
     # Its own task, so closing the browser tab can't stop a turn half way.
     busy[caller.id] = asyncio.create_task(run(caller, body, queue.put_nowait))

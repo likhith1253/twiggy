@@ -22,8 +22,8 @@ const PROBLEMS: Record<string, string> = {
   network: "Voice needs a connection. Type instead.",
 };
 
-/** Speech goes into the text box, so people can fix it before they send. */
-export function Voice({ onText }: { onText: (text: string) => void }) {
+/** Speech goes into the text box, so people can fix it before they send. onEnd gets the final words. */
+export function Voice({ onText, onEnd }: { onText: (text: string) => void; onEnd: (text: string) => void }) {
   const [lang, setLang] = useState("en-IN");
   const [on, setOn] = useState(false);
   const [note, setNote] = useState("");
@@ -36,9 +36,16 @@ export function Voice({ onText }: { onText: (text: string) => void }) {
     const r = new Recognizer!();
     r.lang = lang;
     r.interimResults = true;
-    r.onresult = (e) => onText(Array.from(e.results, (x) => x[0].transcript).join(" "));
+    let heard = "";
+    r.onresult = (e) => {
+      heard = Array.from(e.results, (x) => x[0].transcript).join(" ");
+      onText(heard);
+    };
     r.onerror = (e) => setNote(PROBLEMS[e.error] ?? "Voice didn't work. Type instead.");
-    r.onend = () => setOn(false);
+    r.onend = () => {
+      setOn(false);
+      if (heard) onEnd(heard);
+    };
     current.current = r;
     setNote("");
     setOn(true);

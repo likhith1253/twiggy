@@ -78,7 +78,7 @@ def city_centre(conn, city: str) -> dict:
 
 
 def create_user(
-    conn, *, name, diet, allergens, city, budget, address=None, email=None, password=None
+    conn, *, name, diet, allergens, city, budget, address=None, email=None, password_hash=None
 ) -> dict:
     if diet not in DIETS:
         raise Rule("BAD_DIET", f"diet must be one of {', '.join(DIETS)}")
@@ -90,7 +90,7 @@ def create_user(
         "ON CONFLICT (email) DO NOTHING RETURNING *",
         (
             email and email.strip().lower(),
-            password and hash_password(password),
+            password_hash,
             name,
             diet,
             allergens,

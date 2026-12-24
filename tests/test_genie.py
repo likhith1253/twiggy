@@ -345,3 +345,8 @@ def test_the_screen_gets_only_dishes_that_fit():
 def test_never_calls_a_dish_safe():
     text = "I picked the Chettinad Chicken. It is safe for your allergy. Want more?"
     assert genie.only_facts(text) == "I picked the Chettinad Chicken."
+
+
+def test_limits_in_hindi_script():
+    assert genie.limits("300 के अंदर कुछ तीखा") == {"max_price": 300, "min_spice": 3}
+    assert genie.limits("कम तीखा डोसा") == {}

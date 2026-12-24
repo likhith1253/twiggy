@@ -461,3 +461,48 @@ def test_a_yes_to_another_question_does_not_order_the_old_card(user, model):
     me.say("something milder", confirmation_id=shown)
     me.say("yes", confirmation_id=shown)
     assert me.get("orders") == []
+
+
+def peanut_dish():
+    with tx() as conn:
+        return conn.execute(
+            "SELECT d.id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id"
+            " WHERE is_open AND city = 'Bengaluru' AND 'peanut' = ANY(allergens) LIMIT 1"
+        ).fetchone()["id"]
+
+
+def test_a_friends_allergy_lasts_until_the_order(user, model):
+    risky = [("add_to_cart", {"dish_id": peanut_dish()})]
+    model("Chicken or veg?", "Any spice?", risky, "Sorry, that one lists peanut.", risky, "Here.")
+    me = user(diet="nonveg")
+    me.say("biryani for my friend who is allergic to peanuts")
+    me.say("chicken is fine")
+    assert "LEFT_OUT" in me.say("show me something else")["tool_end"]["summary"]
+    assert me.get("cart")["items"] == [] and me.get("me")["allergens"] == []
+    me.http.delete("/api/chat")  # a new chat starts without it
+    me.say("kung pao chicken")
+    assert len(me.get("cart")["items"]) == 1
+
+
+def test_the_preview_says_when_it_is_over_the_price_they_asked_for(user, model):
+    model([("add_to_cart", {"dish_id": DOSA, "quantity": 2})], "Here.")
+    got = user(budget=2000).say("masala dosa for two under 400")
+    assert "₹286 over the ₹400 you asked for" in " ".join(got["preview"]["preview"]["notes"])
+
+
+def test_a_double_tap_starts_one_turn(user, model, monkeypatch):
+    model("Hello.")
+    count = genie.count_chat
+    monkeypatch.setattr(genie, "count_chat", lambda caller: (time.sleep(0.5), count(caller)))
+    me, codes = user(), []
+
+    def tap():
+        r = httpx.post(
+            f"{me.http.base_url}/api/chat", json={"message": "hi"}, headers=me.http.headers
+        )
+        codes.append(r.status_code)
+
+    taps = [threading.Thread(target=tap) for _ in range(3)]
+    [t.start() for t in taps]
+    [t.join() for t in taps]
+    assert sorted(codes) == [200, 409, 409]

@@ -134,7 +134,7 @@ def test_meal_uses_india_time(utc, meal):
 def test_insights_have_no_personal_data(make, sky):
     sky(24, 0)
     email, rare, common = f"{uuid.uuid4()}@example.com", uuid.uuid4().hex, uuid.uuid4().hex
-    users = [make(email=email, password="correct horse"), make(), make()]
+    users = [make(email=email, password_hash="x"), make(), make()]
     for _ in range(4):
         catalog.search(users[0], query=rare)
     for u in users:
