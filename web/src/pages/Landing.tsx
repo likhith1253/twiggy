@@ -4,9 +4,10 @@ import { Border } from "../art/ornaments";
 import { Street } from "../art/Street";
 import { Alert } from "../components/bits";
 import { DeliveryFields, DietFields, readDiet } from "../components/fields";
+import { GoogleButton } from "../components/google";
 import { PassShow } from "../components/pass";
 import { api, type User } from "../lib/api";
-import { useAction, useLoad } from "../lib/hooks";
+import { useAction } from "../lib/hooks";
 import { useSky } from "../lib/sky";
 
 // The dish drawings are heavy and below the first screen, so they come after it.
@@ -58,6 +59,7 @@ export function Landing({ onUser }: { onUser: SignedIn }) {
           <div className="hero-go">
             <TryDemo onUser={onUser} />
           </div>
+          <GoogleButton />
           <a className="quiet" href="#start">
             Log in or sign up
           </a>
@@ -102,7 +104,6 @@ export function AuthCard({ onUser, demo, title }: { onUser: SignedIn; demo?: boo
     );
   });
   const isNew = mode === "signup";
-  const options = useLoad<{ google: boolean }>("/api/auth/options");
   return (
     <section className="panel auth" id="start" aria-label="Get started">
       {title && <h1>{title}</h1>}
@@ -111,11 +112,7 @@ export function AuthCard({ onUser, demo, title }: { onUser: SignedIn; demo?: boo
           <TryDemo onUser={onUser} />
         </div>
       )}
-      {options.data?.google && (
-        <a className="btn full google" href="/api/auth/google">
-          Continue with Google
-        </a>
-      )}
+      <GoogleButton />
       <div className="tabs">
         <button aria-pressed={isNew} onClick={() => setMode("signup")}>
           Sign up
