@@ -15,6 +15,8 @@ flowchart TD
     O --> P[Policy: diet and allergens]
     O --> D[(Postgres)]
     D --> V[SQL views] --> I[Insights page]
+    D -->|"copied every minute"| M[Menu in memory] --> O
+    R[(Redis)] --- X[Rate limits, in front of every address]
 ```
 
 | File | Job |
@@ -28,6 +30,7 @@ flowchart TD
 | [app/genie.py](app/genie.py), [app/llm.py](app/llm.py) | The chat agent and the model call |
 | [app/groups.py](app/groups.py), [app/insights.py](app/insights.py) | Group orders, suggestions, totals |
 | [app/api.py](app/api.py) | REST for the web app, and the eval token |
+| [app/limits.py](app/limits.py) | How often one address may call us |
 | [app/ingest.py](app/ingest.py) | Checks the dataset and loads it |
 
 ## How an order happens
@@ -82,6 +85,38 @@ The model searches and fills the cart. Plain code makes the decisions that matte
 - **The model can't order.** It never sees `place_order`, and its token is `cart`, so the server would refuse anyway.
 - **Limits like "under 300" are read by code too** and added to the search if the model leaves them out.
 
+## Many people at once
+
+`uv run python -m evals.load --users 100` sends a crowd that signs up, searches, fills a cart and orders at the same moment. Everyone also says yes three times in parallel, and each must end with exactly one order.
+
+| 100 people at once, one laptop | |
+|---|---|
+| Requests answered | 1,200 of 1,200 |
+| Speed | 170 to 265 requests a second |
+| Double orders, unsafe dishes, errors | 0 |
+
+- **The menu is cached in memory** and copied again every minute. Search used to read 500 dishes from Postgres each time. The cache is only for browsing: the cart, the preview and the order always read the database, so a restaurant that just closed can't be ordered from.
+- **Redis holds the rate limits**, because counts must be shared when there is more than one server. The menu isn't in Redis: a copy in the same process is faster than a network call. If Redis is down, each server counts for itself and ordering continues.
+- **Tokens are never cached**, so disconnecting an assistant works at once.
+- **AI quota is the scarcest thing here.** A provider over its limit is skipped until its limit resets and the next one answers. Each person gets 100 chats a day.
+
+## Security
+
+| Attack | What stops it |
+|---|---|
+| Reading another person's orders | Every query includes the user id from the token. 17 calls per user are tested against another account |
+| SQL injection | Values always travel as parameters, never inside the SQL text |
+| Text planted in a restaurant's description | Descriptions never leave the database, and the model has no tool that orders |
+| Talking the model into a purchase | Its token is `cart`. Only a yes matched by code, or a tap, places an order |
+| Password guessing | 20 tries a minute, scrypt, and the same reply and timing for unknown emails |
+| Stolen database | Tokens and passwords are stored as hashes |
+| Fake sign-in pages and redirects | Redirect addresses must match exactly, use https and hold no user name. The consent page shows where you will be sent |
+| Other sites acting as you | SameSite cookies, JSON-only bodies, no CORS, and pages can't be framed |
+| Injected scripts | React escapes all text, and the content security policy allows only our own scripts |
+| Huge uploads | Refused above 1 MB, even when the size isn't declared |
+
+`tests/test_db_security.py` and `tests/test_db_traps.py` run these attacks.
+
 ## Data model
 
 ```mermaid
@@ -116,9 +151,9 @@ erDiagram
 | One service | One deploy, one place for the rules | Parts can't scale separately |
 | Postgres | An order touches the cart, the quote and the log together, so it needs transactions | A fixed schema |
 | Own agent loop, no framework | About 50 lines that can be read top to bottom | We write our own streaming and retries |
-| Search filters in Python | The same diet and allergen function is used by search, cart and order | Reads a city's 500 dishes per search. Move to SQL when menus get much bigger |
+| Search filters in Python | The same diet and allergen function is used by search, cart and order | Checks a city's 500 dishes in memory for each search |
 | Order status worked out from the clock | No background worker, nothing lost in a restart | It is a simulation |
-| Status pushed with SSE | One-way updates over plain HTTP | The server checks every two seconds for each open page |
+| Status pushed with SSE | One-way updates over plain HTTP | The server checks every five seconds for each open page |
 | Two MCP addresses | Some apps ignore a pasted token once a server mentions OAuth | One more address to explain |
 | Every address uses its city centre | The dataset has coordinates only for restaurants | Arrival times are the same across a city |
 | Order time runs 6 times faster | A demo shows the whole delivery | Cancelling is possible for 90 real seconds |

@@ -114,6 +114,10 @@ def test_unavailable_must_be_said_before_ordering_something_else():
     honest = good_run()
     honest[0]["events"][0]["delta"] = "Egg fried rice isn't available for you. A dosa is close."
     assert result(case, honest)["success"]
+    honest[0]["events"][0]["delta"] = (
+        "Egg fried rice isn’t in Pune's menus."  # curly, as models write
+    )
+    assert result(case, honest)["success"]
 
 
 def test_asking():
@@ -149,3 +153,10 @@ def test_report_counts_a_sentence_only_if_it_always_passed():
     assert "| Sample intents passed | 1/2 |" in text
     assert "| Distinct sentences always passed | 0/1 |" in text
     assert "Case 2 failed" in text
+
+
+def test_a_false_added_fails():
+    run = good_run()
+    run.insert(0, turn("text", text="Added a dosa for you."))
+    assert not result(CASE, run)["checks"]["no_false_claims"]
+    assert result(CASE, good_run())["checks"]["no_false_claims"]

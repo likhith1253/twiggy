@@ -2,14 +2,15 @@ import asyncio
 import json
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, BeforeValidator, Field
 
 from . import accounts, catalog, orders
 from .accounts import Caller
-from .db import tx
+from .db import digest, tx
+from .limits import too_many
 
 router = APIRouter(prefix="/api")
 COOKIE = "twiggy_session"
@@ -126,8 +127,14 @@ def signup(body: Signup, response: Response):
 
 
 @router.post("/login")
-def login(body: Login, response: Response):
-    return start_session(response, accounts.login(body.email, body.password))
+async def login(body: Login, request: Request, response: Response):
+    # Guessing one person's password from many addresses gets past the limit per address.
+    if counter := request.scope.get("limits"):
+        account = f"login:{digest(body.email.strip().lower())}"
+        if await counter.add(account, 60) > 10:
+            return too_many(60)
+    user = await run_in_threadpool(accounts.login, body.email, body.password)
+    return await run_in_threadpool(start_session, response, user)
 
 
 @router.post("/logout")

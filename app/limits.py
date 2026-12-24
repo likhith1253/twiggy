@@ -72,6 +72,12 @@ def network(ip: str) -> str:
         return ip
 
 
+def too_many(seconds: int) -> JSONResponse:
+    wait = seconds - int(time.time() % seconds)
+    message = f"Too many requests. Try again in {wait} seconds."
+    return JSONResponse({"code": "TOO_MANY", "message": message}, 429, {"Retry-After": str(wait)})
+
+
 class RateLimit:
     def __init__(self, app):
         self.app = app
@@ -85,12 +91,7 @@ class RateLimit:
                 if method in ("*", scope["method"]) and re.fullmatch(pattern, path):
                     count = await self.counter.add(f"{address(scope)}:{pattern}", seconds)
                     if count > most:
-                        wait = seconds - int(time.time() % seconds)
-                        body = {
-                            "code": "TOO_MANY",
-                            "message": f"Too many requests. Try again in {wait} seconds.",
-                        }
-                        reply = JSONResponse(body, 429, {"Retry-After": str(wait)})
-                        return await reply(scope, receive, send)
+                        return await too_many(seconds)(scope, receive, send)
                     break
+            scope["limits"] = self.counter  # for routes that also count something else
         await self.app(scope, receive, send)

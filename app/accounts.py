@@ -9,7 +9,7 @@ from .db import Rule, digest, log, tx
 from .policy import DIETS
 
 SCRYPT = {"n": 2**14, "r": 8, "p": 1}
-HASHING = BoundedSemaphore(4)  # each hash needs 16 MB, and the free server has 512
+HASHING = BoundedSemaphore(2)  # more at once starve a small server until it stops answering
 CITY_ALIASES = {
     "bangalore": "bengaluru",
     "bombay": "mumbai",
@@ -36,8 +36,12 @@ class Caller:
 
 
 def scrypt(password: str, salt: bytes) -> bytes:
-    with HASHING:
+    if not HASHING.acquire(timeout=8):
+        raise Rule("TRY_AGAIN", "Many people are logging in right now. Try again in a moment.")
+    try:
         return hashlib.scrypt(password.encode(), salt=salt, **SCRYPT)
+    finally:
+        HASHING.release()
 
 
 def hash_password(password: str) -> str:

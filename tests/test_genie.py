@@ -143,6 +143,7 @@ def test_limits(text, expected):
         ("allergic to mushrooms", ["mushrooms"], []),
         ("mujhe peanut se allergy hai", ["peanut"], []),
         ("I have a tree nut allergy", ["tree nut"], []),
+        ("don't give me dairy please", [], ["dairy"]),
         ("I'm not allergic to nuts", [], []),
         ("what about my allergies", [], []),
         ("my friend is allergic to eggs", [], ["eggs"]),

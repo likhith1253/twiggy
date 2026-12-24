@@ -375,3 +375,26 @@ def test_yes_confirms_a_review_opened_from_the_cart(user, dosas):
         assert "order" not in got
         got = me.say("yes", confirmation_id=got["preview"]["preview"]["confirmation_id"])
     assert got["order"]["order"]["total"] == card["total"]
+
+
+def test_the_usual_budget_is_not_a_price_limit(user, model):
+    search = [("search_restaurants", {"max_price": 500, "min_spice": 1})]
+    model(search, "Here you go.", search, "Here you go.")
+    me = user(budget=500)
+    assert me.say("a spicy dosa")["tool_start"]["args"] == {"min_spice": 3}
+    # Phones type this apostrophe.
+    got = me.say("i don’t want spicy, a dosa under 500")
+    assert got["tool_start"]["args"] == {"max_price": 500, "min_spice": 1}
+
+
+def test_saying_added_without_adding_is_corrected(user, model):
+    seen = model("Added the dosa for you.", [("add_to_cart", {"dish_id": DOSA})], "Added it.")
+    me = user()
+    got = me.say("get me a masala dosa")
+    assert "did not change" in seen[1][0][-1]["content"]
+    assert me.text.count("Added") == 1 and got["preview"]["preview"]["total"] == 343
+
+    model("Added the dosa for you.")  # and it never calls the tool
+    me = user()
+    me.say("get me a masala dosa")
+    assert "not in your cart" in me.text and me.get("cart")["items"] == []

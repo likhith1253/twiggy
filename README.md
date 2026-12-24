@@ -76,6 +76,7 @@ Open http://localhost:8000.
 | `DATABASE_URL` | Postgres connection string |
 | `PUBLIC_URL` | The address people open. Used in approval links and sign in |
 | `GEMINI_API_KEY`, `GROQ_API_KEY` | One is enough. With both, Gemini answers when Groq is busy |
+| `REDIS_URL` | Optional. Shares rate limits between several servers |
 | `ORDER_SPEED` | How much faster than real time orders move. Default 6 |
 
 To work on the web app, run `npm run dev` inside `web` next to the API.
@@ -93,6 +94,13 @@ With the app running, the eval script sends the 40 intents through the chat and 
 
 ```bash
 uv run python -m evals.run
+```
+
+To see how it holds up with many people ordering at once:
+
+```bash
+RATE_LIMITS=off uv run --env-file .env uvicorn app.main:app   # one terminal
+uv run python -m evals.load --users 100                       # another
 ```
 
 ## Folders

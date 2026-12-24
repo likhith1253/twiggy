@@ -111,6 +111,10 @@ SAY = {  # every line that code says itself, in English and Hinglish
         "I've saved {foods} to your allergies, so dishes that list it are blocked.",
         "{foods} aapki allergies mein save kar diya, aisi dishes ab block rahengi.",
     ),
+    "not_added": (
+        "Sorry, that dish is not in your cart yet. Which one should I add?",
+        "Sorry, woh dish abhi cart mein nahi hai. Kaunsi add karun?",
+    ),
     "lost": (
         "Sorry, I couldn't finish that. Could you say it another way?",
         "Maaf kijiye, yeh nahi ho paya. Thoda alag tarah se bolenge?",
@@ -296,7 +300,9 @@ def allergies(text: str) -> tuple[list[str], list[str]]:
             avoid += found
         else:
             mine += found
-        for m in re.finditer(r"\b(?:no|without|avoid|bina) (.+)", clause):
+        for m in re.finditer(
+            r"\b(?:no|without|avoid|bina|don'?t (?:give me|want|add|put)) (.+)", clause
+        ):
             avoid += foods(m[1])
         avoid += [f for f in re.findall(r"\b(\w+)[- ]free\b", clause) if known_food(f)]
     # "No paneer" is about the dish, not about every dish with milk in it.
@@ -514,18 +520,28 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
         for t in (await client.list_tools()).tools
         if t.name in SHOWN
     ]
+    corrected = False
     for _ in range(MAX_STEPS):
         # Once the cart changed, a preview follows, so the model's own questions are dropped.
         live = not turn.changed
         async for event in llm.stream(messages, tools):
-            if event["type"] == "text" and live:
+            if event["type"] == "text" and live and not corrected:
                 turn.write(event["delta"])
         turn.usage.append({k: event[k] for k in ("provider", "model", "usage")})
-        if event["text"] and not live:
+        if event["text"] and not live and not corrected:
             turn.write(without_questions(event["text"]))
+        if not (event["tool_calls"] or turn.changed or corrected) and CLAIM.search(event["text"]):
+            # Models sometimes say "Added" without calling the tool, and the cart stays empty.
+            corrected = True
+            messages.append({"role": "assistant", "content": event["text"]})
+            messages.append({"role": "user", "content": "The cart did not change: call the tool."})
+            continue
         if not event["tool_calls"]:
             turn.asked = live and "?" in event["text"]
-            if not turn.text.strip() and not turn.changed:
+            if corrected and not turn.changed:
+                turn.write("\n\n")
+                turn.say("not_added")
+            elif not turn.text.strip() and not turn.changed:
                 turn.say("lost")
             return
         messages.append(
@@ -541,6 +557,14 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
         if turn.checkout:
             return
     turn.say("lost")
+
+
+# "Added the dosa", "Maine dosa add kar diya". Not "I haven't added it" or "added sugar".
+CLAIM = re.compile(
+    r"(?:^|[.!\n]\s*|\bI(?:'ve| have)?(?: just)? )(?:added|picked and added)\b"
+    r"|\badd kar (?:di|diya|dee)\b|\bin(?:to)? your cart now\b",
+    re.IGNORECASE,
+)
 
 
 def without_questions(text: str) -> str:
@@ -561,6 +585,9 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
         for key, value in turn.limits.items():
             stricter = max if key == "min_spice" else min
             args[key] = stricter(args.get(key, value), value)
+        # Models like to add the usual budget as a price limit, which hides dishes nobody ruled out.
+        if "max_price" not in turn.limits and args.get("max_price") == turn.caller.user["budget"]:
+            del args["max_price"]
     if name == "add_to_cart" and args.get("replace_cart") and not may_replace(turn):
         args["replace_cart"] = False  # the server then says what would be lost, so the model asks
     turn.emit({"type": "tool_start", "id": call["id"], "name": name, "args": args})
@@ -682,8 +709,15 @@ def system_prompt(turn: Turn, cart: dict, asked_before: bool) -> dict:
 # ---------- web ----------
 
 
+def straight_quotes(text: str) -> str:
+    """Phones type curly apostrophes, and our word lists use straight ones."""
+    return text.replace("’", "'").replace("‘", "'")
+
+
 class Message(BaseModel):
-    message: Annotated[str, Field(min_length=1, max_length=1000), AfterValidator(storable)]
+    message: Annotated[
+        str, Field(min_length=1, max_length=1000), AfterValidator(storable), AfterValidator(plain)
+    ]
     confirmation_id: str | None = None  # the preview on the user's screen when they said yes
 
 

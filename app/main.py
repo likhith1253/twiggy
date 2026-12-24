@@ -94,9 +94,13 @@ for mcp in (mcp_server.mcp, oauth.mcp):
 
 @app.exception_handler(Rule)
 def refuse(request: Request, rule: Rule):
-    code = {"NOT_FOUND": 404, "BAD_LOGIN": 401, "NOT_ALLOWED": 403, "CHAT_LIMIT": 429}.get(
-        rule.code, 409
-    )
+    code = {
+        "NOT_FOUND": 404,
+        "BAD_LOGIN": 401,
+        "NOT_ALLOWED": 403,
+        "CHAT_LIMIT": 429,
+        "TRY_AGAIN": 503,
+    }.get(rule.code, 409)
     return JSONResponse({"code": rule.code, "message": rule.message, **rule.data}, code)
 
 

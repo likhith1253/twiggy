@@ -2,11 +2,12 @@
 
 import asyncio
 import uuid
+from threading import BoundedSemaphore
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, catalog, genie, limits, orders, policy
+from app import accounts, api, catalog, genie, limits, orders, policy
 from app.db import tx
 from app.main import app
 
@@ -211,6 +212,22 @@ def test_allergens_are_parsed_once_per_search(make, monkeypatch):
 def test_password_guessing_is_slowed_down(limited, person):
     guess = {"email": person().email, "password": "wrong password"}
     assert 429 in [limited.post("/api/login", json=guess).status_code for _ in range(30)]
+
+
+def test_guessing_from_many_addresses_is_slowed_down_too(limited, person, monkeypatch):
+    guess = {"email": person().email, "password": "wrong password"}
+    codes = []
+    for n in range(12):
+        monkeypatch.setattr(limits, "address", lambda scope, n=n: f"10.0.0.{n}")
+        codes.append(limited.post("/api/login", json=guess).status_code)
+    assert codes == [401] * 10 + [429] * 2
+
+
+def test_a_crowd_logging_in_is_told_to_wait(person, monkeypatch):
+    monkeypatch.setattr(accounts, "HASHING", BoundedSemaphore(1))
+    monkeypatch.setattr(accounts.HASHING, "acquire", lambda timeout: False)
+    r = client().post("/api/login", json={"email": "a@b.co", "password": "x"})
+    assert r.status_code == 503 and r.json()["code"] == "TRY_AGAIN"
 
 
 # ---------- abuse ----------
