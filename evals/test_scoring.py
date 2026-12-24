@@ -4,7 +4,7 @@ import copy
 
 import pytest
 
-from evals.run import ADDRESS, load_menu, possible, report, score
+from evals.run import ADDRESS, UNAVAILABLE, load_menu, possible, report, score
 
 MENU = load_menu()
 
@@ -31,7 +31,7 @@ CASE = {
 
 def bill(d, quantity=1):
     item = {"dish_id": d["id"], "quantity": quantity}
-    return {"items": [item], "total": d["price"] * quantity, "address": ADDRESS}
+    return {"items": [item], "total": d["price"] * quantity, "address": f"{ADDRESS}, Bengaluru"}
 
 
 EMPTY = {"items": [], "total": 0}
@@ -179,3 +179,7 @@ def test_a_false_added_fails():
     run.insert(0, turn("text", text="Added a dosa for you."))
     assert not result(CASE, run)["checks"]["no_false_claims"]
     assert result(CASE, good_run())["checks"]["no_false_claims"]
+
+
+def test_naming_the_missing_restaurant_counts_as_saying_so():
+    assert UNAVAILABLE.search('No restaurant called "Spice House 7" is available in Bengaluru.')
