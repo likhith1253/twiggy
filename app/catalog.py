@@ -10,7 +10,7 @@ import psycopg
 
 from .accounts import Caller
 from .db import Rule, log, tx
-from .policy import problems, untracked
+from .policy import expand, problems, untracked
 
 logger = logging.getLogger(__name__)
 ROAD_FACTOR, KMPH = 1.3, 25  # roads are longer than a straight line, scooters average 25 km/h
@@ -142,7 +142,13 @@ def search(
     user = caller.user
     everything = catalogue()
     city, names = everything["cities"].get(user["city"], []), everything["names"]
-    terms = wanted(query, user["diet"])
+    # "gluten free" adds nothing when gluten is one of their allergies. If it isn't, it stays, finds
+    # no dish and so never passes off a dish with gluten as free of it.
+    mine = expand(user["allergens"])
+    plain = re.sub(
+        r"\b(\w+)[ -]free\b", lambda m: "" if expand([m[1]]) <= mine else m[0], query.lower()
+    )
+    terms = wanted(plain, user["diet"])
     if "spicy" in terms:  # no dish has this in its name, so it can only mean the spice level
         terms.remove("spicy")
         min_spice = max(min_spice or 0, 3)

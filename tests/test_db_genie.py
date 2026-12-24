@@ -514,3 +514,17 @@ def test_adding_something_else_keeps_the_first_dish(user, model):
     me.http.post("/api/cart", json={"dish_id": DOSA})
     me.say("add something else too")
     assert [i["dish_id"] for i in me.get("cart")["items"]] == [DOSA]
+
+
+def test_made_up_dish_is_never_shown(user, model):
+    seen = model(
+        [("search_restaurants", {"query": "gulab jamun", "cuisine": "nonveg"})],
+        "Nothing fits. I found **Gulab Jamun** (₹7). It has no nuts. Want it?",
+        "No dessert fits. Shall I look for a drink?",
+    )
+    me = user()
+    me.say("a dessert please")
+    assert me.text == "Nothing fits.No dessert fits. Shall I look for a drink?"
+    assert "₹7" not in str(seen[-1][0])
+    start = next(e for e in me.events if e["type"] == "tool_start")
+    assert "cuisine" not in start["args"]

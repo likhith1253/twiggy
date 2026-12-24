@@ -21,7 +21,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from . import accounts, llm, orders
 from .accounts import Caller
 from .api import Session
-from .catalog import catalogue
+from .catalog import CUISINES, catalogue
 from .db import Rule, digest, log, tx
 from .insights import usual, weather_now
 from .mcp_server import storable
@@ -46,7 +46,7 @@ SHOWN = {
 
 PROMPT = """You are Genie, the food ordering assistant of Twiggy. Prices are in rupees.
 
-User: {name}. Diet: {diet}. Allergies: {allergens}. City: {city}. Usual budget: ₹{budget}.
+Diet: {diet}. Allergies: {allergens}. City: {city}. Usual budget: ₹{budget}.
 Time in India: {time}.{weather} Usual dishes: {usual}.
 Cart now: {cart}
 Found last time: {found}
@@ -537,24 +537,42 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
         for t in (await client.list_tools()).tools
         if t.name in SHOWN
     ]
-    corrected = False
+    corrected = repriced = False
     for _ in range(MAX_STEPS):
         # Once the cart changed, a preview follows, so the model's own questions are dropped.
         live = not turn.changed
+        real, held, invented = known_prices(messages), "", False
         async for event in llm.stream(messages, tools):
-            if event["type"] == "text" and live and not corrected:
-                turn.write(event["delta"])
+            if event["type"] == "text" and live and not corrected and not invented:
+                # A sentence is shown once it is complete and its prices are known to be real.
+                *ready, held = re.split(r"(?<=[.!?।\n])(?<!Rs\.)(?=\s)", held + event["delta"])
+                for sentence in ready:
+                    if invented := not prices(sentence) <= real:
+                        break
+                    turn.write(sentence)
+        if held and not invented:
+            if invented := not prices(held) <= real:
+                pass
+            else:
+                turn.write(held)
+        # An invented price must not reach the messages, or it would look real next time.
+        said = RUPEES.sub("₹?", event["text"]) if invented else event["text"]
         turn.usage.append({k: event[k] for k in ("provider", "model", "usage")})
         if event["text"] and not live and not corrected:
-            turn.write(only_facts(event["text"]))
+            turn.write(only_facts(event["text"], real))
         if not (event["tool_calls"] or turn.changed or corrected) and CLAIM.search(event["text"]):
             # Models sometimes say "Added" without calling the tool, and the cart stays empty.
             corrected = True
-            messages.append({"role": "assistant", "content": event["text"]})
+            messages.append({"role": "assistant", "content": said})
             messages.append({"role": "user", "content": "The cart did not change: call the tool."})
             continue
+        if invented and not repriced and not event["tool_calls"]:
+            repriced = True
+            messages.append({"role": "assistant", "content": said})
+            messages.append({"role": "user", "content": MADE_UP})
+            continue
         if not event["tool_calls"]:
-            turn.asked = live and "?" in event["text"]
+            turn.asked = live and not invented and "?" in event["text"]
             if corrected and not turn.changed:
                 turn.failed, turn.asked = True, False
             elif not turn.text.strip() and not turn.changed:
@@ -563,7 +581,7 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
         messages.append(
             {
                 "role": "assistant",
-                "content": event["text"] or None,
+                "content": said or None,
                 "tool_calls": event["tool_calls"],
             }
         )
@@ -573,6 +591,35 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
         if turn.checkout:
             return
     turn.say("lost")
+
+
+MADE_UP = (
+    "No tool returned that price, so the user didn't see that part. Only name dishes from a search"
+    " result. Search again with fewer filters, or tell them nothing fits and ask what to change."
+)
+
+
+RUPEES = re.compile(r"(?:₹|\brs\.?|\binr)\s*(\d[\d,]{0,8})", re.IGNORECASE)
+# "under ₹350" and "₹20 more" are limits and differences, not what a dish costs.
+NOT_A_PRICE = re.compile(
+    r"\b(?:under|below|within|up to|(?:budget|limit) (?:of|to)) (?:₹|rs\.?|inr) ?[\d,]+"
+    r"|(?:₹|rs\.?|inr) ?[\d,]+ (?:more|less|over|under|above|below|cheaper|extra|left)\b",
+    re.IGNORECASE,
+)
+
+
+def prices(text: str) -> set[int]:
+    return {int(n.replace(",", "")) for n in RUPEES.findall(NOT_A_PRICE.sub("", text))}
+
+
+def known_prices(messages: list[dict]) -> set[int]:
+    """What Genie may say something costs: any amount a tool or the user gave, for up to ten."""
+    known = set()
+    for m in messages:
+        text = m.get("content") or ""
+        amount = r"\d{1,6}" if m["role"] == "user" else RUPEES  # users write "under 300"
+        known |= {int(n.replace(",", "")) for n in re.findall(amount, text)}
+    return {n * times for n in known for times in range(1, 11)}
 
 
 # "Added the dosa", "I've switched to", "Maine dosa add kar diya". Not "I haven't added it" or
@@ -585,12 +632,16 @@ CLAIM = re.compile(
 )
 
 
-def only_facts(text: str) -> str:
-    """Leaves out questions, since the preview asks the only one that matters, and any sentence
-    that calls a dish safe, since menus can be wrong."""
+def only_facts(text: str, real: set[int]) -> str:
+    """Leaves out questions, since the preview asks the only one that matters, any sentence that
+    calls a dish safe, since menus can be wrong, and any with a price nobody gave."""
     sentences = re.split(r"(?<=[.!?।\n])\s+", text)
     return " ".join(
-        s for s in sentences if not s.endswith("?") and not re.search(r"\bsafe\b", s, re.IGNORECASE)
+        s
+        for s in sentences
+        if not s.endswith("?")
+        and not re.search(r"\bsafe\b", s, re.IGNORECASE)
+        and prices(s) <= real
     )
 
 
@@ -608,6 +659,9 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
         for key, value in turn.limits.items():
             stricter = max if key == "min_spice" else min
             args[key] = stricter(args.get(key, value), value)
+        # Models make up cuisines, like "nonveg", which would hide every dish.
+        if args.get("query") and str(args.get("cuisine")).title() not in CUISINES:
+            args.pop("cuisine", None)
         # Models like to add the usual budget as a price limit, which hides dishes nobody ruled out.
         if "max_price" not in turn.limits and args.get("max_price") == turn.caller.user["budget"]:
             del args["max_price"]
@@ -741,7 +795,6 @@ def system_prompt(turn: Turn, cart: dict, asked_before: bool) -> dict:
     text = PROMPT.format(
         # Decided here, because small models drift into Hinglish when they see Indian dish names.
         language="the user's language and script, Hindi or Hinglish" if turn.hindi else "English",
-        name=user["name"],
         diet=user["diet"],
         allergens=", ".join(user["allergens"]) or "none told",
         city=user["city"],

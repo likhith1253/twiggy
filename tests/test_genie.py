@@ -344,7 +344,27 @@ def test_the_screen_gets_only_dishes_that_fit():
 
 def test_never_calls_a_dish_safe():
     text = "I picked the Chettinad Chicken. It is safe for your allergy. Want more?"
-    assert genie.only_facts(text) == "I picked the Chettinad Chicken."
+    assert genie.only_facts(text, set()) == "I picked the Chettinad Chicken."
+
+
+def test_only_known_prices():
+    messages = [
+        {"role": "system", "content": "Usual budget: ₹500."},
+        {"role": "user", "content": "lunch under 300"},
+        {"role": "tool", "content": "D1 Dosa, ₹1,240"},
+    ]
+    known = genie.known_prices(messages)
+    for fine in (
+        "Dosa, ₹1,240",
+        "two for ₹2480",
+        "your ₹300",
+        "Rs. 500",
+        "up to ₹350?",
+        "₹28 more",
+    ):
+        assert genie.prices(fine) <= known, fine
+    for made_up in ("Gulab Jamun (₹152)", "Thali, Rs 351", "for about ₹99"):
+        assert not genie.prices(made_up) <= known, made_up
 
 
 def test_limits_in_hindi_script():
