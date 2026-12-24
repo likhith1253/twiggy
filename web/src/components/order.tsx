@@ -1,18 +1,24 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Border, Burst, DishArt, Steam, Street, Tiffin } from "../art";
 import { api, ApiError, serverNow, type Order, type Preview, type Receipt, type Snapshot, type Status } from "../lib/api";
 import { countdown, rupees } from "../lib/format";
 import { useAction } from "../lib/hooks";
-import { Alert, Tiffin } from "./bits";
-import { slipText } from "./fields";
+import { rideProgress } from "../lib/ride";
+import { useSky } from "../lib/sky";
+import { Alert, Sign } from "./bits";
+import { slipText } from "./pass";
 
-export function Bill({ order }: { order: Pick<Snapshot, "items" | "total"> }) {
+export function Bill({ order, art }: { order: Pick<Snapshot, "items" | "total">; art?: boolean }) {
   return (
-    <table className="bill">
+    <table className={art ? "bill drawn" : "bill"}>
       <caption className="sr">Items and total</caption>
       <tbody>
         {order.items.map((i) => (
           <tr key={i.dish_id + i.for}>
-            <td className="num">{i.quantity} ×</td>
+            <td className="num">
+              {art && <DishArt name={i.name} />}
+              {i.quantity} ×
+            </td>
             <th scope="row">
               {i.name}
               {i.for && <small>for {i.for}</small>}
@@ -52,17 +58,22 @@ export function PreviewCard(props: {
   }, [live]);
   const left = Date.parse(preview.expires_at) - now;
 
-  if (state === "ordered") return <p className="muted settled">You confirmed {rupees(preview.total)}.</p>;
-  if (state === "declined") return <p className="muted settled">Not ordered. Your cart is still here.</p>;
+  if (state === "ordered")
+    return (
+      <p className="settled">
+        <b className="stamp">Ordered</b> You confirmed {rupees(preview.total)}.
+      </p>
+    );
+  if (state === "declined") return <p className="settled muted">Not ordered. Your cart is still here.</p>;
 
   const old = state === "stale" || left <= 0;
   return (
-    <section className="ticket" aria-label="Order preview">
+    <section className="paper printed" aria-label="Order preview">
       <header>
         <h2>{preview.restaurant?.name}</h2>
-        <p className="muted">Arrives in about {preview.eta_minutes} min</p>
+        <p>Arrives in about {preview.eta_minutes} min</p>
       </header>
-      <Bill order={preview} />
+      <Bill order={preview} art />
       <p>
         <span className="muted">To</span> {preview.address}
       </p>
@@ -89,9 +100,9 @@ export function PreviewCard(props: {
               This is a big order. Confirm {rupees(preview.total)} once more to place it.
             </p>
           )}
-          <div className="row">
-            <button className="btn main" disabled={busy} onClick={props.onConfirm}>
-              {state === "again" ? `Yes, order for ${rupees(preview.total)}` : "Confirm order"}
+          <div className="decide">
+            <button className="btn main big" disabled={busy} onClick={props.onConfirm}>
+              {state === "again" ? `Yes, order for ${rupees(preview.total)}` : `Confirm order, ${rupees(preview.total)}`}
             </button>
             <button className="btn" disabled={busy} onClick={props.onDecline}>
               Not yet
@@ -153,48 +164,68 @@ function useLiveOrder(first: Order) {
   return { order, setOrder, lost: lost && !over };
 }
 
+const FRESH = 15_000; // petals fall for an order placed moments ago, not on every reload
+
 export function Tracker({ first }: { first: Order }) {
   const { order, setOrder, lost } = useLiveOrder(first);
+  const sky = useSky();
+  const [fresh] = useState(() => serverNow() - Date.parse(first.placed_at) < FRESH);
   const cancel = useAction(async () => {
     setOrder(await api<Order>(`/api/orders/${encodeURIComponent(order.order_id)}/cancel`, { method: "POST" }));
   });
+  const longest = useRef(0);
+  const ridden = useRef(0);
+  if (order.status === "OUT_FOR_DELIVERY") longest.current = Math.max(longest.current, order.minutes_left);
+  ridden.current = rideProgress(order, ridden.current, longest.current);
+
   const step = STAGES.findIndex(([name]) => name === order.status) + 1;
+  const home = order.status === "DELIVERED";
+  const cancelled = order.status === "CANCELLED";
   return (
-    <section className="ticket tracker" aria-label={`Order from ${order.restaurant.name}`}>
-      <div className="track">
-        <Tiffin filled={step} />
-        <div>
-          <p className="muted">{order.restaurant.name}</p>
-          <h2 role="status">{statusText(order.status)}</h2>
-          {!isOver(order) && (
-            <p>
-              About <b className="num">{order.minutes_left} min</b> left
-            </p>
-          )}
-          {order.status === "CANCELLED" ? (
-            <p>Nothing will be delivered.</p>
-          ) : (
-            <ol className="stages">
-              {STAGES.map(([name, label], i) => (
-                <li key={name} className={i < step ? "done" : ""} aria-current={i === step - 1 ? "step" : undefined}>
-                  {label}
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
+    <section className={`journey ${order.status.toLowerCase()}`} aria-label={`Order from ${order.restaurant.name}`}>
+      <div className="journey-scene">
+        <Street hour={sky.hour} weather={sky.weather} progress={ridden.current} />
+        {fresh && order.status === "PLACED" && <Burst />}
+        {home && (
+          <div className="journey-home">
+            <Steam />
+            <Tiffin filled={4} />
+          </div>
+        )}
       </div>
-      {lost && (
-        <p className="again" role="status">
-          Reconnecting. The status may be a little old.
-        </p>
+      <Border />
+      <div className="journey-say">
+        <div>
+          <p>{order.restaurant.name}</p>
+          <h2 role="status" key={order.status}>
+            {statusText(order.status)}
+          </h2>
+          {home && <p>Eat it while it's hot.</p>}
+          {cancelled && <p>Nothing will be delivered.</p>}
+        </div>
+        {!isOver(order) && (
+          <p className="eta">
+            <span className="sr">About </span>
+            <b className="num">{order.minutes_left}</b> min left
+          </p>
+        )}
+        {order.can_cancel && (
+          <button className="btn" disabled={cancel.busy} onClick={() => cancel.run()}>
+            Cancel order
+          </button>
+        )}
+      </div>
+      {!cancelled && (
+        <ol className="stages">
+          {STAGES.map(([name, label], i) => (
+            <li key={name} className={i < step ? "done" : ""} aria-current={i === step - 1 ? "step" : undefined}>
+              {label}
+            </li>
+          ))}
+        </ol>
       )}
+      {lost && <Sign message="Connection lost. Reconnecting now, so the status may be a little old." />}
       <Alert>{cancel.error}</Alert>
-      {order.can_cancel && (
-        <button className="btn" disabled={cancel.busy} onClick={() => cancel.run()}>
-          Cancel order
-        </button>
-      )}
       <OrderDetails order={order} />
       {!isOver(order) && <p className="muted small">Demo orders run faster than real time.</p>}
     </section>

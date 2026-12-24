@@ -1,53 +1,23 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
+// Straight from their files: the art index would pull every dish into the first download.
+import { Border } from "../art/ornaments";
+import { Street } from "../art/Street";
 import { Alert } from "../components/bits";
 import { DeliveryFields, DietFields, readDiet } from "../components/fields";
+import { PassShow } from "../components/pass";
 import { api, type User } from "../lib/api";
 import { useAction } from "../lib/hooks";
+import { useSky } from "../lib/sky";
+
+// The dish drawings are heavy and below the first screen, so they come after it.
+const Story = lazy(() => import("./Story").then((m) => ({ default: m.Story })));
 
 type SignedIn = (user: User) => void;
 
 const signup = (body: object) => api<User>("/api/signup", { body });
 
-export function Landing({ onUser }: { onUser: SignedIn }) {
-  return (
-    <div className="landing">
-      <div className="pitch">
-        <h1>Say what you're craving. Genie does the ordering.</h1>
-        <p className="lead">
-          Chat in English, Hindi or a mix. Genie searches 120 restaurants in six cities, fills your cart and waits for
-          your yes.
-        </p>
-        <div className="carrier">
-          <ol>
-            <li>
-              <h2>You ask</h2>
-              <p className="said" lang="hi-Latn">
-                Kuch spicy chahiye, ₹300 ke andar
-              </p>
-            </li>
-            <li>
-              <h2>Genie checks</h2>
-              <p>Your diet, your allergies, your budget and whether the kitchen is open.</p>
-            </li>
-            <li>
-              <h2>You say yes</h2>
-              <p>You see the dishes, the address and the full price first.</p>
-            </li>
-          </ol>
-        </div>
-        <p className="lead">
-          Use Claude or Cursor? Connect it to Twiggy and choose how much it may do, from filling your cart to ordering
-          within a daily limit.
-        </p>
-      </div>
-      <AuthCard onUser={onUser} demo />
-    </div>
-  );
-}
-
-export function AuthCard({ onUser, demo, title }: { onUser: SignedIn; demo?: boolean; title?: string }) {
-  const [mode, setMode] = useState<"signup" | "login">(title ? "login" : "signup");
-  const tryDemo = useAction(async () => {
+function TryDemo({ onUser }: { onUser: SignedIn }) {
+  const demo = useAction(async () => {
     onUser(
       await signup({
         name: "Guest",
@@ -61,6 +31,55 @@ export function AuthCard({ onUser, demo, title }: { onUser: SignedIn; demo?: boo
       }),
     );
   });
+  return (
+    <>
+      <button className="btn main huge" disabled={demo.busy} onClick={() => demo.run()}>
+        {demo.busy ? "Setting up your account" : "Try the demo"}
+      </button>
+      <p className="small">No typing. You get a fresh account: vegetarian, no peanut, Bengaluru, ₹500 budget.</p>
+      <Alert>{demo.error}</Alert>
+    </>
+  );
+}
+
+export function Landing({ onUser }: { onUser: SignedIn }) {
+  const sky = useSky();
+  return (
+    <div className="landing">
+      <section className="hero">
+        <Street hour={sky.hour} weather={sky.weather} />
+        <div className="hero-say">
+          <h1 className="lettered">Hungry? Just say so.</h1>
+          <p className="lead">Genie finds the food, fills your tiffin and waits for your yes.</p>
+          <div className="hero-go">
+            <TryDemo onUser={onUser} />
+          </div>
+          <a className="quiet" href="#start">
+            Log in or sign up
+          </a>
+        </div>
+      </section>
+      <Border />
+      <Suspense fallback={<section className="story" />}>
+        <Story />
+      </Suspense>
+      <section className="landing-passes" aria-labelledby="passes-title">
+        <div>
+          <h2 id="passes-title">Your AI can order too. You decide how far it goes.</h2>
+          <p className="lead">Connect Claude, Cursor or any MCP app, and hand it one of three passes.</p>
+        </div>
+        <PassShow />
+      </section>
+      <section className="landing-start">
+        <h2>Rather have your own account?</h2>
+        <AuthCard onUser={onUser} />
+      </section>
+    </div>
+  );
+}
+
+export function AuthCard({ onUser, demo, title }: { onUser: SignedIn; demo?: boolean; title?: string }) {
+  const [mode, setMode] = useState<"signup" | "login">(title ? "login" : "signup");
   const submit = useAction(async (data: FormData) => {
     const { email, password, name, city, address, budget } = Object.fromEntries(data);
     onUser(
@@ -71,17 +90,11 @@ export function AuthCard({ onUser, demo, title }: { onUser: SignedIn; demo?: boo
   });
   const isNew = mode === "signup";
   return (
-    <section className="panel auth" aria-label="Get started">
+    <section className="panel auth" id="start" aria-label="Get started">
       {title && <h1>{title}</h1>}
       {demo && (
         <div className="demo">
-          <button className="btn main full big" disabled={tryDemo.busy} onClick={() => tryDemo.run()}>
-            {tryDemo.busy ? "Setting up your account" : "Try the demo"}
-          </button>
-          <p className="muted small">
-            No typing. You get a fresh account: vegetarian, allergic to peanut, in Bengaluru, ₹500 budget.
-          </p>
-          <Alert>{tryDemo.error}</Alert>
+          <TryDemo onUser={onUser} />
         </div>
       )}
       <div className="tabs">

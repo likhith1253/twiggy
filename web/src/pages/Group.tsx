@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
-import { Alert, Loading, VegMark } from "../components/bits";
+import { Border, DishArt, Tiffin } from "../art";
+import { Alert, Loading, Masthead, Money, VegMark } from "../components/bits";
 import { DietFields, readDiet } from "../components/fields";
 import { api, ApiError, messageOf, type Menu } from "../lib/api";
 import { rupees } from "../lib/format";
@@ -50,12 +51,14 @@ export function Group({ code }: { code: string }) {
   if (member) return <Table host={host} path={path} member={member} onClosed={info.reload} onLeave={leave} />;
   return (
     <div className="page narrow">
-      <h1>{host} is ordering food. What do you want?</h1>
-      <p className="lead">
-        {restaurant ? `From ${restaurant.name}. ` : ""}
-        {members.length > 0 && `${members.map((m) => m.name).join(", ")} already joined. `}
-        You don't need an account.
-      </p>
+      <Masthead title={`${host} is ordering food. What do you want?`}>
+        <p>
+          {restaurant ? `From ${restaurant.name}. ` : ""}
+          {members.length > 0 && `${members.map((m) => m.name).join(", ")} already joined. `}
+          You don't need an account.
+        </p>
+      </Masthead>
+      <Border />
       <form
         className="panel"
         onSubmit={(e) => {
@@ -126,14 +129,20 @@ function Table({ host, path, member, onClosed, onLeave }: TableProps) {
   if (!menu.restaurant)
     return (
       <div className="page narrow">
-        <h1>You're in</h1>
+        <Masthead title="You're in" />
+        <Border />
+        <Tiffin filled={0} />
         <p role="status">{menu.message} This page updates by itself.</p>
       </div>
     );
   return (
     <div className="page">
-      <h1>{menu.restaurant.name}</h1>
-      <p className="lead">Add what you want. It goes straight into {host}'s cart, and {host} places the order.</p>
+      <Masthead title={menu.restaurant.name}>
+        <p>
+          Add what you want. It goes straight into {host}'s cart, and {host} places the order.
+        </p>
+      </Masthead>
+      <Border />
       {menu.untracked_allergens.length > 0 && (
         <p className="again">
           Menus don't label {menu.untracked_allergens.join(", ")}. We can only block dishes with the word in their name, so
@@ -141,11 +150,13 @@ function Table({ host, path, member, onClosed, onLeave }: TableProps) {
         </p>
       )}
       <ul className="rows menu">
-        {menu.dishes.map((d) => {
+        {/* What they can eat comes first. */}
+        {menu.dishes.toSorted((a, b) => (a.blocked?.length ? 1 : 0) - (b.blocked?.length ? 1 : 0)).map((d) => {
           const have = mine.items.find((i) => i.dish_id === d.id)?.quantity ?? 0;
           const blocked = d.blocked ?? [];
           return (
             <li key={d.id} className={blocked.length ? "blocked" : ""}>
+              <DishArt name={d.name} />
               <div>
                 <b>
                   <VegMark type={d.veg_type} /> {d.name}
@@ -177,7 +188,9 @@ function Table({ host, path, member, onClosed, onLeave }: TableProps) {
         <Alert>{error}</Alert>
         <p role="status">
           <span>{mine.items.length ? mine.items.map((i) => `${i.quantity} × ${i.name}`).join(", ") : "You haven't added anything yet."}</span>
-          <b className="num">{rupees(mine.total)}</b>
+          <b>
+            <Money value={mine.total} />
+          </b>
         </p>
       </div>
     </div>

@@ -52,10 +52,10 @@ export function Approve({ id }: { id: string }) {
               ? "Nothing was ordered. You can tell your assistant what to change."
               : `${order.asked_by ?? "Your AI assistant"} put this together. It can only be ordered if you approve.`}
       </p>
-      <section className="ticket" aria-label="The order">
+      <section className="paper" aria-label="The order">
         <header>
           <h2>{order.restaurant?.name}</h2>
-          <p className="muted">About {order.eta_minutes} min after ordering</p>
+          <p>About {order.eta_minutes} min after ordering</p>
         </header>
         <Bill order={order} />
         <p>
@@ -73,8 +73,8 @@ export function Approve({ id }: { id: string }) {
         )}
         <Alert>{approve.error}</Alert>
         {!approved && !closed && !declined && (
-          <div className="row">
-            <button className="btn main" disabled={approve.busy} onClick={() => approve.run()}>
+          <div className="decide">
+            <button className="btn main big" disabled={approve.busy} onClick={() => approve.run()}>
               Approve {rupees(order.total)}
             </button>
             <button className="btn" disabled={approve.busy} onClick={() => setDeclined(true)}>

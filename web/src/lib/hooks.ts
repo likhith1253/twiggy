@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { api, ApiError, messageOf } from "./api";
+import { still } from "./motion";
 
 export function navigate(to: string) {
-  history.pushState(null, "", to);
-  dispatchEvent(new Event("popstate"));
+  const go = () => {
+    history.pushState(null, "", to);
+    dispatchEvent(new Event("popstate"));
+  };
+  if (still() || !document.startViewTransition) go();
+  else document.startViewTransition(() => flushSync(go));
 }
 
 function onLocation(update: () => void) {

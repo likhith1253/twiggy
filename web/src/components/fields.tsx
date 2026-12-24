@@ -1,5 +1,4 @@
-import { useState } from "react";
-import type { Diet, Permission } from "../lib/api";
+import type { Diet } from "../lib/api";
 
 export const CITIES = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"];
 export const DIETS: Record<Diet, string> = {
@@ -44,13 +43,14 @@ export function DietFields({ diet = "veg", allergens = [] }: { diet?: Diet; alle
             </label>
           ))}
         </div>
-        <label className="field">
-          Something else
-          <input name="other" defaultValue={other} placeholder="fish, mustard" maxLength={200} />
-          <small>
-            Menus don't label these, so we can only block dishes with the word in their name.
-          </small>
-        </label>
+        <details className="more" open={other !== ""}>
+          <summary>Something not listed</summary>
+          <label className="field">
+            Something else
+            <input name="other" defaultValue={other} placeholder="fish, mustard" maxLength={200} />
+            <small>Menus don't label these, so we can only block dishes with the word in their name.</small>
+          </label>
+        </details>
       </fieldset>
     </>
   );
@@ -85,49 +85,4 @@ export function DeliveryFields({ city, address, budget }: { city?: string; addre
       </label>
     </>
   );
-}
-
-const SLIPS: Record<Permission, [string, string]> = {
-  cart: ["Fill my cart only", "It can search and add dishes. It can't place an order."],
-  tap: ["Order after I tap approve", "Every order waits for you to press Approve here on Twiggy."],
-  auto: ["Order alone, up to a daily limit", "It can order without asking until the limit is used up. After that, you approve."],
-};
-export function slipText(permission: Permission, limit: number | null) {
-  if (permission !== "auto") return SLIPS[permission][0];
-  return limit === null ? "Order alone, no limit" : `Order alone, up to ₹${limit.toLocaleString("en-IN")} a day`;
-}
-
-export function PermissionFields() {
-  const [permission, setPermission] = useState<Permission>("tap");
-  return (
-    <fieldset className="slip">
-      <legend>What may it do?</legend>
-      {(Object.keys(SLIPS) as Permission[]).map((value) => (
-        <label className="option" key={value}>
-          <input
-            type="radio"
-            name="permission"
-            value={value}
-            checked={value === permission}
-            onChange={() => setPermission(value)}
-          />
-          <span>
-            <b>{SLIPS[value][0]}</b>
-            <small>{SLIPS[value][1]}</small>
-          </span>
-        </label>
-      ))}
-      {permission === "auto" && (
-        <label className="field">
-          Daily limit (₹)
-          <input name="auto_limit" type="number" inputMode="numeric" min={1} max={100000} required defaultValue={500} />
-        </label>
-      )}
-    </fieldset>
-  );
-}
-
-export function readPermission(data: FormData) {
-  const limit = data.get("auto_limit");
-  return { permission: data.get("permission") as Permission, auto_limit: limit ? Number(limit) : null };
 }

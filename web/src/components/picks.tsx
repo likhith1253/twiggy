@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
+import { DishArt } from "../art";
 import { api, type Dish, type Suggestions } from "../lib/api";
 import { rupees } from "../lib/format";
+import { setSky } from "../lib/sky";
 import { VegMark } from "./bits";
 
-type Card = { id: string; name: string; restaurant: string; price?: number; eta?: number; veg?: Dish["veg_type"]; note?: string };
+export type Label = { id: string; name: string; restaurant: string; price?: number; eta?: number; veg?: Dish["veg_type"]; note?: string };
 type Found = { restaurants: { id: string; name: string; dishes: Dish[] }[] };
+type Picks = { reason: string; labels: Label[]; weather: Suggestions["now"]["weather"] };
 
-const card = (d: Dish, restaurant: string): Card => ({
+export const labelOf = (d: Dish, restaurant: string): Label => ({
   id: d.id,
   name: d.name,
   restaurant,
@@ -15,82 +18,89 @@ const card = (d: Dish, restaurant: string): Card => ({
   veg: d.veg_type,
 });
 
-/** Dishes to add with one tap. Search stands in when there are no suggestions. */
-export function Picks({ onAdd }: { onAdd: (id: string) => Promise<unknown> }) {
-  const [reason, setReason] = useState("");
-  const [sky, setSky] = useState<Suggestions["now"]["weather"]>(null);
-  const [cards, setCards] = useState<Card[]>([]);
-  const [adding, setAdding] = useState("");
-
+/** What to offer before anyone asks. Search stands in when there are no suggestions. */
+export function usePicks(): Picks | null {
+  const [picks, setPicks] = useState<Picks | null>(null);
   useEffect(() => {
     let live = true;
     async function load() {
       const got = await api<Suggestions>("/api/suggestions").catch(() => null);
-      let list: Card[] = [];
+      let labels: Label[] = [];
+      let reason = got?.now.reason ?? "";
       if (got) {
-        list = [
+        labels = [
           ...got.usual.map((u) => ({
             id: u.dish_id,
             name: u.name,
             restaurant: u.restaurant,
             note: u.times === 1 ? "Ordered once" : `Ordered ${u.times} times`,
           })),
-          ...got.now.dishes.map((d) => card(d, d.restaurant)),
+          ...got.now.dishes.map((d) => labelOf(d, d.restaurant)),
         ].filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
       }
-      let why = got?.now.reason ?? "";
-      if (!list.length) {
+      if (!labels.length) {
         const found = await api<Found>("/api/search?limit=6").catch(() => null);
-        list = found?.restaurants.map((r) => card(r.dishes[0], r.name)) ?? [];
-        why = "Highly rated near you";
+        labels = found?.restaurants.map((r) => labelOf(r.dishes[0], r.name)) ?? [];
+        reason = "Highly rated near you";
       }
-      if (live) {
-        setCards(list);
-        setReason(why);
-        setSky(got?.now.weather ?? null);
-      }
+      if (!live) return;
+      setSky(got?.now.weather ?? null);
+      setPicks({ labels, reason, weather: got?.now.weather ?? null });
     }
     void load();
     return () => {
       live = false;
     };
   }, []);
+  return picks;
+}
 
-  if (!cards.length) return null;
+type LabelsProps = { labels: Label[]; name: string; inCart: (id: string) => number; onAdd: (id: string) => Promise<unknown> };
+
+/** Dishes as matchbox labels. Each can go straight into the tiffin. */
+export function Labels({ labels, name, inCart, onAdd }: LabelsProps) {
+  const [adding, setAdding] = useState("");
   return (
-    <section className="picks" aria-labelledby="picks-title">
-      <h2 id="picks-title">{reason}</h2>
-      <ul tabIndex={0} aria-labelledby="picks-title">
-        {cards.map((c) => (
-          <li key={c.id}>
-            <b>
-              {c.veg && <VegMark type={c.veg} />} {c.name}
-            </b>
-            <small>{c.restaurant}</small>
-            <small>{c.note ?? `${rupees(c.price!)}, ${c.eta} min`}</small>
+    <ul className="labels" tabIndex={0} aria-label={name}>
+      {labels.map((d) => {
+        const have = inCart(d.id);
+        return (
+          <li key={d.id} className="label" data-dish={d.id}>
+            <DishArt name={d.name} />
+            <div className="label-text">
+              <b>{d.name}</b>
+              <small>
+                {d.veg && <VegMark type={d.veg} />} {d.restaurant}
+              </small>
+              <span className="label-price">
+                {d.price !== undefined && <b className="num">{rupees(d.price)}</b>}
+                <small>{d.note ?? `${d.eta} min`}</small>
+              </span>
+            </div>
             <button
-              className="btn small"
-              aria-label={`Add ${c.name}`}
-              disabled={adding === c.id}
+              aria-label={have ? `Add ${d.name}, ${have} in cart` : `Add ${d.name}`}
+              aria-disabled={adding === d.id}
               onClick={async () => {
-                setAdding(c.id);
-                await onAdd(c.id);
+                if (adding) return;
+                setAdding(d.id);
+                await onAdd(d.id);
                 setAdding("");
               }}
             >
-              Add
+              {have ? `Add more (${have})` : "Add"}
             </button>
           </li>
-        ))}
-      </ul>
-      {sky && (
-        <p className="muted small">
-          {Math.round(sky.temperature_c)}°C{sky.raining && " and raining"} right now. Weather by{" "}
-          <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
-            Open-Meteo
-          </a>
-        </p>
-      )}
-    </section>
+        );
+      })}
+    </ul>
   );
 }
+
+export const WeatherCredit = ({ weather }: { weather: NonNullable<Picks["weather"]> }) => (
+  <p className="muted small">
+    {Math.round(weather.temperature_c)}°C{weather.raining && " and raining"} right now. Weather by{" "}
+    <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
+      Open-Meteo
+    </a>
+  </p>
+);

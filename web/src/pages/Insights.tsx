@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Loading, Problem } from "../components/bits";
+import { Loading, Masthead, Problem } from "../components/bits";
 import { rupees } from "../lib/format";
 import { useLoad } from "../lib/hooks";
 
@@ -38,7 +38,7 @@ type Bar = { label: string; value: number; extra?: string };
 function Bars({ title, about, unit, rows, empty, children }: { title: string; about: string; unit: string; rows: Bar[]; empty: string; children?: ReactNode }) {
   const top = Math.max(1, ...rows.map((r) => r.value));
   return (
-    <section className="panel chart">
+    <section className="chart">
       <h2>{title}</h2>
       <p className="muted">{about}</p>
       {rows.every((r) => !r.value) ? (
@@ -76,8 +76,9 @@ export function Insights() {
   const { data, error, status, reload } = useLoad<Data>("/api/insights");
   return (
     <div className="page wide-page">
-      <h1>Insights</h1>
-      <p className="lead">Totals across everyone who uses Twiggy, with no names or addresses.</p>
+      <Masthead title="Insights">
+        <p>Totals across everyone who uses Twiggy, with no names or addresses.</p>
+      </Masthead>
       {error ? (
         <Problem message={status === 404 ? "Insights aren't available yet." : error} retry={reload} />
       ) : !data ? (

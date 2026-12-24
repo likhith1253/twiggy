@@ -44,6 +44,7 @@ export type Order = {
   order_id: string;
   status: Status;
   minutes_left: number;
+  ride_minutes?: number;
   can_cancel: boolean;
   restaurant: { id: string; name: string };
   items: Item[];

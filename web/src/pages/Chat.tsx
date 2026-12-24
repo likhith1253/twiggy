@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState } from "react";
-import { Alert, Icon, Loading, RichText } from "../components/bits";
-import { CartPanel, Sheet } from "../components/cart";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Border, Steam, Street, Tiffin } from "../art";
+import { Icon, Loading, Money, RichText, Sign, Streamed } from "../components/bits";
+import { CartHead, CartPanel, Sheet, tiers } from "../components/cart";
 import { isOver, PreviewCard, Tracker, type PreviewState } from "../components/order";
-import { Picks } from "../components/picks";
+import { labelOf, Labels, usePicks, WeatherCredit, type Label } from "../components/picks";
 import { canSpeak, speak, Voice } from "../components/voice";
-import { api, ApiError, messageOf, request, type Cart, type Order, type Placed, type Preview, type User } from "../lib/api";
+import { api, ApiError, messageOf, request, type Cart, type Order, type Pick, type Placed, type Preview, type User } from "../lib/api";
 import { useCart } from "../lib/cart";
 import { rupees } from "../lib/format";
 import { useMedia } from "../lib/hooks";
+import { flyToTiffin } from "../lib/motion";
+import { useSky } from "../lib/sky";
 import { sseParser } from "../lib/sse";
 
-type Tool = { type: "tool"; id: string; name: string; args?: Record<string, unknown>; ok?: boolean; summary?: string; ms?: number };
+type Tool = { type: "tool"; id: string; name: string; args?: Record<string, unknown>; ok?: boolean; summary?: string; ms?: number; dishes?: Label[] };
 type Part = { type: "text"; text: string } | Tool;
 type Entry =
   | { kind: "user"; text: string }
@@ -22,7 +25,7 @@ type PreviewEntry = Entry & { kind: "preview" };
 type Frame =
   | { type: "text"; delta: string }
   | { type: "tool_start"; id: string; name: string; args: Record<string, unknown> }
-  | { type: "tool_end"; id: string; name: string; ok: boolean; summary: string; ms: number }
+  | { type: "tool_end"; id: string; name: string; ok: boolean; summary: string; ms: number; dishes?: Pick[] }
   | { type: "cart"; cart: Cart }
   | { type: "preview"; preview: Preview }
   | { type: "order"; order: Order }
@@ -40,13 +43,13 @@ const STARTERS = [
   "What's light and not oily?",
 ];
 const DOING: Record<string, [string, string]> = {
-  search_restaurants: ["Searching restaurants", "Searched restaurants"],
+  search_restaurants: ["Checking the kitchens near you", "Checked the kitchens near you"],
   get_menu: ["Reading the menu", "Read the menu"],
   add_to_cart: ["Changing your cart", "Changed your cart"],
-  view_cart: ["Checking your cart", "Checked your cart"],
-  preview_order: ["Checking the price", "Checked the price"],
+  view_cart: ["Looking in your cart", "Looked in your cart"],
+  preview_order: ["Adding up the price", "Added up the price"],
   place_order: ["Placing the order", "Placed the order"],
-  track_order: ["Checking your order", "Checked your order"],
+  track_order: ["Finding your order", "Found your order"],
   cancel_order: ["Cancelling the order", "Cancelled the order"],
 };
 
@@ -64,8 +67,8 @@ function ToolRow({ tool }: { tool: Tool }) {
   return (
     <details className={`tool ${running ? "running" : tool.ok ? "" : "failed"}`}>
       <summary>
-        <span>{running ? doing : tool.ok ? done : `${doing} didn't work`}</span>
-        {tool.ms !== undefined && <span className="num muted">{tool.ms} ms</span>}
+        <span className="step">{running ? doing : tool.ok ? done : `${doing} didn't work`}</span>
+        {tool.ok && tool.summary && tool.name !== "preview_order" && <small>{tool.summary}</small>}
       </summary>
       <dl>
         <dt>Tool</dt>
@@ -80,6 +83,12 @@ function ToolRow({ tool }: { tool: Tool }) {
           <>
             <dt>Result</dt>
             <dd>{tool.summary}</dd>
+          </>
+        )}
+        {tool.ms !== undefined && (
+          <>
+            <dt>Took</dt>
+            <dd>{tool.ms} ms</dd>
           </>
         )}
       </dl>
@@ -97,6 +106,8 @@ export function Chat({ user }: { user: User }) {
   const [aloud, setAloud] = useState(false);
   const [heard, setHeard] = useState(""); // finished replies, for screen readers
   const wide = useMedia("(min-width: 1000px)");
+  const picks = usePicks();
+  const sky = useSky();
   const box = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -130,27 +141,29 @@ export function Chat({ user }: { user: User }) {
     };
   }, []);
 
-  useEffect(() => {
-    const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [entries]);
+  /** Keeps the newest thing in view. A new chat starts at the top, and an order shows its street first. */
+  const follow = useCallback(() => {
+    const el = scroller.current!;
+    const last = el.firstElementChild!.lastElementChild as HTMLElement | null;
+    if (!stick.current || el.querySelector(".hello")) return;
+    el.scrollTop = last?.matches(".journey") ? last.offsetTop - 12 : el.scrollHeight;
+  }, []);
+  useEffect(follow, [entries, follow]);
 
   // The keyboard, a longer message or a rotated phone all resize the chat.
   useEffect(() => {
     const el = scroller.current!;
-    const watch = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
-    });
+    const watch = new ResizeObserver(follow);
     watch.observe(el);
     watch.observe(el.firstElementChild!); // suggestions arrive after the message above them
     return () => watch.disconnect();
-  }, []);
+  }, [follow]);
 
   // Pressing Confirm removes the button, which would drop keyboard users back at the top.
   const wasBusy = useRef(false);
   useEffect(() => {
     if (wasBusy.current && !busy && document.activeElement === document.body)
-      scroller.current!.focus({ preventScroll: true });
+      scroller.current!.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
     wasBusy.current = busy;
   }, [busy]);
 
@@ -205,11 +218,13 @@ export function Chat({ user }: { user: User }) {
         change((list) =>
           list.map((e) =>
             e.kind === "genie"
-              ? { ...e, parts: e.parts.map((p) => (p.type === "tool" && p.id === f.id && p.ok === undefined ? { ...p, ok: f.ok, summary: f.summary, ms: f.ms } : p)) }
+              ? { ...e, parts: e.parts.map((p) => (p.type === "tool" && p.id === f.id && p.ok === undefined
+                      ? { ...p, ok: f.ok, summary: f.summary, ms: f.ms, dishes: f.dishes?.map((d) => labelOf(d, d.restaurant)) }
+                      : p)) }
               : e,
           ),
         );
-      else if (f.type === "cart") control.show(f.cart);
+      else if (f.type === "cart") control.show(f.cart).forEach(flyToTiffin);
       else if (f.type === "preview") showPreview(f.preview, true);
       else if (f.type === "order") showOrder(f.order);
       else if (f.type === "error") failed = f.message;
@@ -304,8 +319,22 @@ export function Chat({ user }: { user: User }) {
   }
 
   const last = entries?.at(-1);
+  // A card ends the smooth reveal, so nobody sees a bill before the sentence about it.
+  const reply = entries?.findLast((e) => e.kind === "genie");
+  const after = last !== reply;
   const count = cart?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
   const panel = <CartPanel control={control} busy={busy} onReview={review} />;
+  const labels = {
+    inCart: (id: string) => cart?.items.find((i) => i.dish_id === id && !i.for)?.quantity ?? 0,
+    onAdd: async (id: string) => (await control.add(id)) && flyToTiffin(id),
+  };
+  const offer = picks && picks.labels.length > 0 && (
+    <section className="picks" aria-labelledby="picks-title">
+      <h2 id="picks-title">{picks.reason}</h2>
+      <Labels {...labels} labels={picks.labels} name={picks.reason} />
+      {picks.weather && <WeatherCredit weather={picks.weather} />}
+    </section>
+  );
 
   return (
     <div className="chat">
@@ -325,6 +354,8 @@ export function Chat({ user }: { user: User }) {
             {!entries && <Loading what="your chat" />}
             {entries?.length === 0 && (
               <div className="hello">
+                <Street hour={sky.hour} weather={sky.weather} />
+                <Border />
                 <h1>What are you hungry for, {user.name.split(" ")[0]}?</h1>
                 <p className="muted">
                   Say it any way you like. Delivering in {user.city}, budget {rupees(user.budget)}.
@@ -350,11 +381,19 @@ export function Chat({ user }: { user: User }) {
                 return (
                   <div className="reply" key={i}>
                     <span className="sr">Genie: </span>
-                    {e.parts.map((p, n) => (p.type === "tool" ? <ToolRow key={n} tool={p} /> : <RichText key={n} text={p.text} />))}
+                    {e.parts.map((p, n) => {
+                      if (p.type === "text") return <Streamed key={n} text={p.text} live={busy && e === reply && n === e.parts.length - 1 && !after} />;
+                      return (
+                        <Fragment key={n}>
+                          <ToolRow tool={p} />
+                          {p.dishes && p.dishes.length > 0 && <Labels {...labels} labels={p.dishes} name="Dishes Genie found" />}
+                        </Fragment>
+                      );
+                    })}
                   </div>
                 );
               if (e.kind === "order") return <Tracker key={e.order.order_id} first={e.order} />;
-              if (e.kind === "problem") return <Alert key={i}>{e.text}</Alert>;
+              if (e.kind === "problem") return <Sign key={i} message={e.text} />;
               const stale = !busy && isOpen(e) && cart && !sameItems(cart, e.preview);
               return (
                 <PreviewCard
@@ -368,16 +407,25 @@ export function Chat({ user }: { user: User }) {
                 />
               );
             })}
-            {busy && last?.kind === "user" && <p className="muted loading">Genie is thinking</p>}
-            {entries && (entries.length === 0 || last?.kind === "problem") && <Picks onAdd={control.add} />}
+            {busy && last?.kind === "user" && (
+              <p className="thinking">
+                <Steam /> Genie is thinking
+              </p>
+            )}
+            {entries && (entries.length === 0 || last?.kind === "problem") && offer}
           </div>
         </div>
         <p className="sr" aria-live="polite">
           {heard}
         </p>
-        {!wide && (
+        {!wide && count > 0 && (
           <button className="cartbar" onClick={() => setSheet(true)}>
-            <span>{count === 0 ? "Cart is empty" : `${count} ${count === 1 ? "item" : "items"}, ${rupees(cart!.total)}`}</span>
+            <span data-tiffin>
+              <Tiffin filled={tiers(cart)} />
+            </span>
+            <span>
+              {count} {count === 1 ? "item" : "items"}, <Money value={cart!.total} />
+            </span>
             <b>View cart</b>
           </button>
         )}
@@ -439,12 +487,13 @@ export function Chat({ user }: { user: User }) {
       </section>
       {wide && (
         <aside className="cart" aria-labelledby="cart-title">
+          <CartHead cart={cart} />
           <h2 id="cart-title">Your cart</h2>
           {panel}
         </aside>
       )}
       {!wide && sheet && (
-        <Sheet title="Your cart" onClose={() => setSheet(false)}>
+        <Sheet title="Your cart" className="cart" onClose={() => setSheet(false)}>
           {panel}
         </Sheet>
       )}
@@ -452,7 +501,7 @@ export function Chat({ user }: { user: User }) {
         <Sheet title="Start a new cart?" onClose={control.keep}>
           <p>One order comes from one restaurant. Adding this removes {conflict.removes.join(", ")}.</p>
           <div className="row">
-            <button className="btn main" onClick={() => control.replace()}>
+            <button className="btn main" onClick={async () => (await control.replace()) && flyToTiffin(conflict.dish_id)}>
               Replace cart
             </button>
             <button className="btn" onClick={control.keep}>

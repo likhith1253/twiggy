@@ -11,9 +11,13 @@ export function useCart() {
   const latest = useRef<Cart | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
-  const show = useCallback((next: Cart) => {
+  /** Returns the dishes this change added. */
+  const show = useCallback((next: Cart): string[] => {
+    const before = latest.current?.items ?? [];
     latest.current = next;
     setCart(next);
+    const had = (id: string) => before.find((i) => i.dish_id === id && !i.for)?.quantity ?? 0;
+    return next.items.filter((i) => !i.for && i.quantity > had(i.dish_id)).map((i) => i.dish_id);
   }, []);
 
   // One change at a time, so quick taps on + never work from an old quantity.
@@ -24,7 +28,7 @@ export function useCart() {
   }, []);
 
   const refresh = useCallback(
-    () => enqueue(async () => show(await api<Cart>("/api/cart"))).catch((e) => setError(messageOf(e))),
+    () => enqueue(async () => void show(await api<Cart>("/api/cart"))).catch((e) => setError(messageOf(e))),
     [enqueue, show],
   );
   useEffect(() => void refresh(), [refresh]);
@@ -68,3 +72,6 @@ export function useCart() {
   };
 }
 export type CartControl = ReturnType<typeof useCart>;
+
+export const GROUP = "twiggy_group";
+export const forgetGroup = () => localStorage.removeItem(GROUP);

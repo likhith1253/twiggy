@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Alert, Link, Loading, Problem } from "../components/bits";
+import { Alert, Link, Loading, Masthead, Problem } from "../components/bits";
 import { CopyRow } from "../components/cart";
-import { PermissionFields, readPermission, slipText } from "../components/fields";
+import { PassArt, PermissionFields, readPermission, slipText } from "../components/pass";
 import { api, type Permission } from "../lib/api";
 import { useAction, useLoad } from "../lib/hooks";
 
@@ -26,16 +26,17 @@ function Assistants() {
 
   return (
     <div className="page">
-      <h1>AI assistants</h1>
-      <p className="lead">
-        Let Claude, Cursor or another AI app order food for you. Each one gets its own permission, and you can cut it
-        off any time.
-      </p>
+      <Masthead title="AI assistants">
+        <p>
+          Let Claude, Cursor or another AI app order food for you. Each one carries a pass that says how far it may go, and
+          you can tear it up any time.
+        </p>
+      </Masthead>
       {made ? (
         <Setup {...made} onDone={() => setMade(null)} />
       ) : (
         <form
-          className="panel"
+          className="issue"
           onSubmit={(e) => {
             e.preventDefault();
             void create.run(new FormData(e.currentTarget));
@@ -48,7 +49,7 @@ function Assistants() {
           </label>
           <PermissionFields />
           <Alert>{create.error}</Alert>
-          <button className="btn main" disabled={create.busy}>
+          <button className="btn main big" disabled={create.busy}>
             Create connection
           </button>
         </form>
@@ -62,9 +63,10 @@ function Assistants() {
       ) : list.data.length === 0 ? (
         <p className="muted">Nothing connected yet.</p>
       ) : (
-        <ul className="rows">
+        <ul className="stubs">
           {list.data.map((a) => (
-            <li key={a.id}>
+            <li key={a.id} className={a.permission}>
+              <PassArt kind={a.permission} />
               <div>
                 <b>{a.label}</b>
                 <p className="muted">
@@ -145,14 +147,15 @@ function Consent({ id }: { id: string }) {
       </div>
     );
   return (
-    <div className="page narrow">
-      <h1>{client_name} wants to order food for you</h1>
-      <p className="lead">
-        It will send you back to <b className="code">{redirect_host}</b>. Apps choose their own names, so only continue if
-        you started this and know that address.
-      </p>
+    <div className="page">
+      <Masthead title={`${client_name} wants to order food for you`}>
+        <p>
+          It will send you back to <b className="code">{redirect_host}</b>. Apps choose their own names, so only continue
+          if you started this and know that address.
+        </p>
+      </Masthead>
       <form
-        className="panel"
+        className="issue"
         onSubmit={(e) => {
           e.preventDefault();
           const button = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement;
@@ -161,8 +164,8 @@ function Consent({ id }: { id: string }) {
       >
         <PermissionFields />
         <Alert>{decide.error}</Alert>
-        <div className="row">
-          <button className="btn main" value="allow" disabled={decide.busy}>
+        <div className="decide">
+          <button className="btn main big" value="allow" disabled={decide.busy}>
             Allow
           </button>
           <button className="btn" value="deny" formNoValidate disabled={decide.busy}>

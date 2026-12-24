@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, messageOf } from "../lib/api";
-import type { CartControl } from "../lib/cart";
+import { Border, DishArt, Tiffin } from "../art";
+import { api, ApiError, messageOf, type Cart } from "../lib/api";
+import { forgetGroup, GROUP, type CartControl } from "../lib/cart";
 import { rupees } from "../lib/format";
 import { useAction, usePoll } from "../lib/hooks";
-import { Alert, Tiffin } from "./bits";
+import { Alert, Money } from "./bits";
 
 export function CartPanel({ control, busy, onReview }: { control: CartControl; busy: boolean; onReview: () => void }) {
   const { cart, error, step } = control;
@@ -11,7 +12,6 @@ export function CartPanel({ control, busy, onReview }: { control: CartControl; b
   if (!cart.items.length)
     return (
       <div className="empty">
-        <Tiffin />
         <p>Your tiffin is empty. Ask Genie for something, or add a dish from the suggestions.</p>
         <Alert>{error}</Alert>
       </div>
@@ -22,7 +22,8 @@ export function CartPanel({ control, busy, onReview }: { control: CartControl; b
       <ul className="lines">
         {cart.items.map((i) => (
           <li key={i.dish_id + i.for}>
-            <div>
+            <DishArt name={i.name} />
+            <div className="line-name">
               <b>{i.name}</b>
               <span className="num">{rupees(i.line_total)}</span>
             </div>
@@ -56,7 +57,9 @@ export function CartPanel({ control, busy, onReview }: { control: CartControl; b
       </ul>
       <p className="total" role="status">
         <span>Total</span>
-        <b className="num">{rupees(cart.total)}</b>
+        <b>
+          <Money value={cart.total} />
+        </b>
       </p>
       <Alert>{error}</Alert>
       <button className="btn main full" disabled={busy} onClick={onReview}>
@@ -67,7 +70,18 @@ export function CartPanel({ control, busy, onReview }: { control: CartControl; b
   );
 }
 
-const GROUP = "twiggy_group";
+/** One tier per dish, up to four. */
+export const tiers = (cart: Cart | null) => Math.min(4, cart?.items.length ?? 0);
+
+export const CartHead = ({ cart }: { cart: Cart | null }) => (
+  <div className="cart-head">
+    <Border />
+    <div data-tiffin>
+      <Tiffin filled={tiers(cart)} />
+    </div>
+  </div>
+);
+
 type Share = { name: string; items: { name: string; quantity: number }[]; amount: number };
 type GroupInfo = { members: { name: string }[]; open: boolean };
 
@@ -170,7 +184,6 @@ function GroupPanel({ control }: { control: CartControl }) {
     </section>
   );
 }
-export const forgetGroup = () => localStorage.removeItem(GROUP);
 
 export function CopyRow({ label, value }: { label: string; value: string }) {
   const [note, setNote] = useState("");
@@ -203,8 +216,10 @@ export function CopyRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+type SheetProps = { title: string; onClose: () => void; children: ReactNode; className?: string };
+
 /** A native dialog, so focus stays inside it and Esc closes it. */
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children, className = "" }: SheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -214,7 +229,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   return (
     <dialog
       ref={ref}
-      className="sheet"
+      className={`sheet ${className}`}
       aria-labelledby="sheet-title"
       onCancel={(e) => {
         e.preventDefault();

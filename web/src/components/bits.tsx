@@ -1,7 +1,9 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Steam } from "../art/ornaments";
 import type { Dish } from "../lib/api";
-import { blocks } from "../lib/format";
+import { blocks, rupees } from "../lib/format";
 import { navigate } from "../lib/hooks";
+import { MOVE, still } from "../lib/motion";
 
 export function Link({ to, ...rest }: { to: string } & ComponentProps<"a">) {
   return (
@@ -23,7 +25,6 @@ const PATHS = {
   send: "M12 20V5M5 12l7-7 7 7",
   close: "M6 6l12 12M18 6L6 18",
   menu: "M4 7h16M4 12h16M4 17h16",
-  sound: "M5 9v6h3l5 4V5L8 9H5ZM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11",
 };
 export const Icon = ({ name }: { name: keyof typeof PATHS }) => (
   <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -41,28 +42,49 @@ export const VegMark = ({ type }: { type: Dish["veg_type"] }) => (
   </svg>
 );
 
-/** A steel tiffin carrier. Tiers fill from the bottom as an order moves along. */
-export function Tiffin({ filled = 0, tiers = 5 }: { filled?: number; tiers?: number }) {
-  const h = 21;
-  const base = 38 + tiers * h;
+/** An amount that counts to its new value. Screen readers only ever get the final one. */
+export function Money({ value }: { value: number }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const shown = useRef(value);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const from = shown.current;
+    if (from === value || still()) {
+      shown.current = value;
+      return;
+    }
+    let frame = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, Math.max(0, now - start) / MOVE);
+      shown.current = Math.round(from + (value - from) * (1 - (1 - t) ** 3));
+      el.textContent = rupees(shown.current);
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+    el.textContent = rupees(from);
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
   return (
-    <svg className="tiffin" viewBox={`0 0 120 ${base + 12}`} aria-hidden="true">
-      <rect className="frame" x="8" y="9" width="104" height={base - 1} rx="24" />
-      <rect className="grip" x="38" y="3" width="44" height="12" rx="6" />
-      <path className="lid" d="M20 36 q0-10 14-10 h52 q14 0 14 10Z" />
-      {Array.from({ length: tiers }, (_, i) => (
-        <rect
-          key={i}
-          className={tiers - i <= filled ? "tier full" : "tier"}
-          x="18"
-          y={38 + i * h}
-          width="84"
-          height={h - 3}
-          rx="4"
-        />
-      ))}
-    </svg>
+    <>
+      <span ref={box} className="num" aria-hidden="true">
+        {rupees(value)}
+      </span>
+      <span className="sr">{rupees(value)}</span>
+    </>
   );
+}
+
+/** Text arrives in lumps, so while it streams it is shown at an even pace a moment behind. */
+export function Streamed({ text, live }: { text: string; live: boolean }) {
+  const [shown, setShown] = useState(live ? 0 : text.length);
+  const smooth = live && !still();
+  useEffect(() => {
+    if (!smooth) return;
+    const id = requestAnimationFrame(() => setShown((n) => (n < text.length ? n + Math.ceil((text.length - n) / 9) : n)));
+    return () => cancelAnimationFrame(id);
+  }, [smooth, shown, text]);
+  return <RichText text={smooth ? text.slice(0, shown) : text} />;
 }
 
 export function RichText({ text }: { text: string }) {
@@ -97,19 +119,40 @@ export const Alert = ({ children }: { children?: ReactNode }) =>
     </p>
   ) : null;
 
-export function Problem({ message, retry }: { message: string; retry: () => void }) {
+/** A painted roadside sign for trouble that isn't the person's fault. */
+export function Sign({ message, children }: { message: string; children?: ReactNode }) {
+  const title = /can't reach|connection/i.test(message)
+    ? "No signal"
+    : /busy|too many|minute|second|still working/i.test(message)
+      ? "Rush hour"
+      : "Road closed";
   return (
-    <div className="panel">
-      <Alert>{message}</Alert>
-      <button className="btn" onClick={retry}>
-        Try again
-      </button>
+    <div className="sign" role="alert">
+      <b className="sign-title">{title}</b>
+      <p>{message}</p>
+      {children}
     </div>
   );
 }
 
+export const Problem = ({ message, retry }: { message: string; retry: () => void }) => (
+  <Sign message={message}>
+    <button className="btn" onClick={retry}>
+      Try again
+    </button>
+  </Sign>
+);
+
 export const Loading = ({ what }: { what: string }) => (
-  <p className="muted loading" role="status">
+  <div className="loading" role="status">
+    <Steam />
     Loading {what}
-  </p>
+  </div>
+);
+
+export const Masthead = ({ title, children }: { title: string; children?: ReactNode }) => (
+  <header className="masthead">
+    <h1>{title}</h1>
+    {children}
+  </header>
 );

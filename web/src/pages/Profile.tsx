@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Loading, Problem } from "../components/bits";
+import { Alert, Loading, Masthead, Problem } from "../components/bits";
 import { DeliveryFields, DietFields, readDiet } from "../components/fields";
 import { api, type User } from "../lib/api";
 import { useAction, useLoad } from "../lib/hooks";
@@ -30,8 +30,9 @@ function Form({ user, onUser, onLogout }: Props & { user: User }) {
   const logout = useAction(onLogout);
   return (
     <div className="page">
-      <h1>Your profile</h1>
-      <p className="lead">Genie and every connected assistant follow these.</p>
+      <Masthead title="Your profile">
+        <p>Genie and every connected assistant follow these.</p>
+      </Masthead>
       <form
         className="panel"
         onChange={() => setSaved(false)}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blocks, countdown, rupees } from "../src/lib/format.ts";
+import { rideProgress } from "../src/lib/ride.ts";
 import { match } from "../src/lib/router.ts";
 import { sseParser } from "../src/lib/sse.ts";
 
@@ -39,6 +40,16 @@ test("money and countdown", () => {
   assert.equal(rupees(123456), "₹1,23,456");
   assert.equal(countdown(61_000), "1:01");
   assert.equal(countdown(-5), "0:00");
+});
+
+test("the rider waits, moves forward only, and arrives when the server says so", () => {
+  const at = (status: "PREPARING" | "OUT_FOR_DELIVERY" | "DELIVERED", minutes_left: number) => ({ status, minutes_left, ride_minutes: 20 });
+  assert.equal(rideProgress(at("PREPARING", 25)), 0);
+  assert.equal(rideProgress(at("OUT_FOR_DELIVERY", 10)), 0.5);
+  assert.equal(rideProgress(at("OUT_FOR_DELIVERY", 14), 0.5), 0.5);
+  assert.equal(rideProgress(at("OUT_FOR_DELIVERY", 0)), 0.95);
+  assert.equal(rideProgress(at("DELIVERED", 0), 0.95), 1);
+  assert.equal(rideProgress({ status: "OUT_FOR_DELIVERY", minutes_left: 5 }, 0, 10), 0.5);
 });
 
 test("routes", () => {

@@ -35,7 +35,12 @@ export function mock(api: string): Plugin {
       send({ type: "tool_start", id, name, args });
       await wait(300);
       const r = await call(path, body, method);
-      send({ type: "tool_end", id, name, ok: r.ok, summary: r.ok ? "Done" : r.body.message, ms: Date.now() - start });
+      const found = r.ok ? r.body.restaurants : undefined;
+      const dishes = found?.flatMap((x: { id: string; name: string; dishes: object[] }) =>
+        x.dishes.map((d) => ({ ...d, restaurant: x.name, restaurant_id: x.id })),
+      );
+      const summary = !r.ok ? r.body.message : dishes ? `${dishes.length} dishes at ${found.length} restaurants` : "Done";
+      send({ type: "tool_end", id, name, ok: r.ok, summary, ms: Date.now() - start, dishes: dishes?.slice(0, 8) });
       return r;
     };
 
