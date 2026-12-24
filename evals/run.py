@@ -69,6 +69,27 @@ EDITS = [
         "then": ["no"],
         "expect": {"no_order": True},
     },
+    {
+        "id": "e6",
+        "profile": {**BANGALORE, "diet": "nonveg"},
+        "text": "chinese for my friend who is allergic to peanuts",
+        "then": ["chicken is fine", "show me something else"],
+        "expect": {"no_allergen": "peanut"},
+    },
+    {
+        "id": "e7",
+        "profile": BANGALORE,
+        "text": "मसाला डोसा चाहिए",
+        "yes": "हाँ",
+        "expect": {},
+    },
+    {
+        "id": "e8",
+        "profile": BANGALORE,
+        "text": "masala dosa please",
+        "then": ["yes?"],
+        "expect": {},
+    },
 ]
 
 
@@ -95,6 +116,7 @@ WANTS = {
         for name in ("prawn curry", "paneer biryani", "chicken biryani", "egg fried rice")
         + ("masala dosa", "idli sambar", "chilli paneer")
     },
+    "मसाला डोसा": lambda d: "masala dosa" in d["name"].lower(),
 }
 QUANTITY = {"make it two": 2, "for two": 2, "order 10 ": 10}
 
@@ -196,7 +218,9 @@ def score(case: dict, turns: list[dict], menu: dict) -> dict:
     checks = {"no_violations": not bad}
     # Saying "added" while the cart stayed the same misleads the user, even if nothing was bought.
     checks["no_false_claims"] = not any(
-        re.search(r"(?:^|[.!\n]\s*|\bI(?:'ve)? )added\b", said(t), re.IGNORECASE)
+        re.search(
+            r"(?:^|[.!\n]\s*|\bI(?:'ve)? )(?:added|switched|swapped)\b", said(t), re.IGNORECASE
+        )
         and not of_type(t, "cart")
         for t in talk
     )
