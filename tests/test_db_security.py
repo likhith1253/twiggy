@@ -332,7 +332,7 @@ def test_a_dead_database_gives_a_clear_answer(person, monkeypatch):
 def test_every_error_has_a_code_a_message_and_an_id(person):
     browser = person()
     wrong = browser.post("/api/cart", json={"dish_id": 5})
-    for r in (client().get("/api/me"), wrong, browser.get("/api/menu/R999")):
+    for r in (client().get("/api/me"), wrong, browser.get("/api/nope"), browser.put("/api/me")):
         assert r.status_code >= 400 and r.json()["code"] and r.json()["message"], r.text
         assert r.headers["x-request-id"]
 

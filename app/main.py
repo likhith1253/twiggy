@@ -13,6 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg import DataError, OperationalError
+from starlette.exceptions import HTTPException as AnyHTTPException
 from starlette.routing import Route
 
 from . import genie, groups, insights, mcp_server, oauth
@@ -157,9 +158,11 @@ def database_down(request: Request, error: Exception):
 
 
 # Every error has a code and a message, whoever raised it.
-@app.exception_handler(HTTPException)
-def http_error(request: Request, error: HTTPException):
-    code = {401: "NOT_LOGGED_IN", 413: "TOO_LARGE"}.get(error.status_code, "HTTP_ERROR")
+@app.exception_handler(AnyHTTPException)
+def http_error(request: Request, error: AnyHTTPException):
+    code = {401: "NOT_LOGGED_IN", 404: "NOT_FOUND", 413: "TOO_LARGE"}.get(
+        error.status_code, "HTTP_ERROR"
+    )
     body = {"code": code, "message": str(error.detail)}
     return JSONResponse(body, error.status_code, error.headers)
 
