@@ -377,6 +377,8 @@ class Turn:
         self.text, self.tools, self.usage = "", [], []
         self.found = ""  # the last search or menu, short, so "the second one" works next time
         self.changed = self.checkout = self.asked = False
+        self.failed = False  # a dish was refused, so the cart is not what the user asked for
+        self.lines = 0  # different dishes in the cart when the message came
         self.preview: dict | None = None
         self.avoid: list[str] = []
         self.limits: dict = {}
@@ -455,6 +457,7 @@ async def answer(turn: Turn, shown: str | None) -> None:
     before = turn.history[-2]["text"] if len(turn.history) > 1 else ""
     turn.hindi = turn.hindi or is_hindi(before)
     cart = await run_in_threadpool(orders.view_cart, turn.caller)
+    turn.lines = len(cart["items"])
 
     if is_yes(turn.message) and (pending or shown):
         # The card on screen may also come from the cart's own Review button.
@@ -485,7 +488,11 @@ async def answer(turn: Turn, shown: str | None) -> None:
     await use_model(turn, cart, asked_before)
     cart = await run_in_threadpool(orders.view_cart, turn.caller)
     # A yes must have one meaning, so a preview is not shown next to another question.
-    if cart["items"] and (turn.changed or turn.checkout or (pending and not turn.asked)):
+    if turn.failed and not turn.changed and not turn.asked:
+        # Showing the old order again here would let a yes buy the dish they wanted to swap out.
+        turn.asked = True
+        turn.say("not_added")
+    elif cart["items"] and (turn.changed or turn.checkout or (pending and not turn.asked)):
         turn.asked = False
         await ask_to_order(turn)
 
@@ -539,8 +546,7 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
         if not event["tool_calls"]:
             turn.asked = live and "?" in event["text"]
             if corrected and not turn.changed:
-                turn.write("\n\n")
-                turn.say("not_added")
+                turn.failed, turn.asked = True, False
             elif not turn.text.strip() and not turn.changed:
                 turn.say("lost")
             return
@@ -559,9 +565,11 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
     turn.say("lost")
 
 
-# "Added the dosa", "Maine dosa add kar diya". Not "I haven't added it" or "added sugar".
+# "Added the dosa", "I've switched to", "Maine dosa add kar diya". Not "I haven't added it" or
+# "added sugar".
 CLAIM = re.compile(
-    r"(?:^|[.!\n]\s*|\bI(?:'ve| have)?(?: just)? )(?:added|picked and added)\b"
+    r"(?:^|[.!\n]\s*|\bI(?:'ve| have)?(?: just)? )"
+    r"(?:added|picked and added|switched|swapped|replaced)\b"
     r"|\badd kar (?:di|diya|dee)\b|\bin(?:to)? your cart now\b",
     re.IGNORECASE,
 )
@@ -593,8 +601,11 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
         # Models like to add the usual budget as a price limit, which hides dishes nobody ruled out.
         if "max_price" not in turn.limits and args.get("max_price") == turn.caller.user["budget"]:
             del args["max_price"]
-    if name == "add_to_cart" and args.get("replace_cart") and not may_replace(turn):
-        args["replace_cart"] = False  # the server then says what would be lost, so the model asks
+    if name == "add_to_cart":
+        if swaps_only_dish(turn):
+            args["replace_cart"] = True
+        elif args.get("replace_cart") and not may_replace(turn):
+            args["replace_cart"] = False  # the server says what would be lost, so the model asks
     turn.emit({"type": "tool_start", "id": call["id"], "name": name, "args": args})
 
     if name == "preview_order":
@@ -617,6 +628,7 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
         # Read it again even after an error: a call that timed out may still have worked.
         cart = await run_in_threadpool(orders.view_cart, turn.caller)
         turn.changed = turn.changed or ok or data.startswith("SERVER_ERROR")
+        turn.failed = not ok
         turn.emit({"type": "cart", "cart": cart})
 
     summary = summarise(name, data) if ok else data[:160]
@@ -625,6 +637,12 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
     end = {"type": "tool_end", "id": call["id"], "name": name, "ok": ok, **shown}
     turn.emit({**end, "summary": summary, "ms": ms})
     return data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+
+
+def swaps_only_dish(turn: Turn) -> bool:
+    """ "Swap it for something milder" with one dish in the cart: the new one takes its place."""
+    said = re.search(r"\b(?:swap|switch|badal)\b", turn.message.lower())
+    return bool(said and turn.lines == 1 and not turn.changed)
 
 
 def may_replace(turn: Turn) -> bool:

@@ -398,3 +398,35 @@ def test_saying_added_without_adding_is_corrected(user, model):
     me = user()
     me.say("get me a masala dosa")
     assert "not in your cart" in me.text and me.get("cart")["items"] == []
+
+
+def other_dish():
+    with tx() as conn:
+        return conn.execute(
+            "SELECT d.id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id"
+            " WHERE is_open AND city = 'Bengaluru' AND r.id <> 'R001' LIMIT 1"
+        ).fetchone()["id"]
+
+
+def test_swapping_the_only_dish_replaces_it_across_restaurants(user, model):
+    other = other_dish()
+    model([("add_to_cart", {"dish_id": other})], "I've switched it.")
+    me = user()
+    me.http.post("/api/cart", json={"dish_id": DOSA})
+    me.say("swap it for something less spicy")
+    assert [i["dish_id"] for i in me.get("cart")["items"]] == [other]
+
+
+def test_a_failed_change_never_shows_the_old_order_for_a_yes(user, model):
+    model(
+        [("add_to_cart", {"dish_id": DOSA})],
+        "Here it is.",
+        [("add_to_cart", {"dish_id": other_dish()})],
+        "All set with the milder one.",
+    )
+    me = user()
+    me.say("get me a masala dosa")
+    got = me.say("make it something less spicy")
+    assert "preview" not in got and "not in your cart" in me.text
+    me.say("yes")
+    assert me.get("orders") == []
