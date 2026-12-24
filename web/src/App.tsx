@@ -25,6 +25,7 @@ const Connect = lazy(() => load.connect().then((m) => ({ default: m.Connect })))
 const Insights = lazy(() => load.insights().then((m) => ({ default: m.Insights })));
 const Profile = lazy(() => load.profile().then((m) => ({ default: m.Profile })));
 const Approve = lazy(() => load.approve().then((m) => ({ default: m.Approve })));
+const Privacy = lazy(() => import("./pages/Privacy").then((m) => ({ default: m.Privacy })));
 const Group = lazy(() => load.group().then((m) => ({ default: m.Group })));
 
 /** Tells other open tabs that the account changed here, because they share its cookie. */
@@ -69,6 +70,7 @@ const TITLES: Record<Route["page"], string> = {
   profile: "Profile",
   approve: "Approve an order",
   group: "Group order",
+  privacy: "Privacy",
   missing: "Page not found",
 };
 
@@ -136,6 +138,7 @@ export default function App() {
 
   function page() {
     if (route.page === "group") return <Group key={route.id} code={route.id} />;
+    if (route.page === "privacy") return <Privacy />;
     if (route.page === "missing")
       return (
         <div className="page narrow">
@@ -207,7 +210,7 @@ export default function App() {
           <Suspense fallback={<Loading what="the page" />}>{page()}</Suspense>
         </Safe>
       </main>
-      {!chatting && (user !== undefined || route.page === "group") && <footer>Twiggy Genie is a contest demo. No real money is taken and no food is delivered.</footer>}
+      {!chatting && (user !== undefined || route.page === "group") && <footer>Twiggy Genie is a contest demo. No real money is taken and no food is delivered. <Link to="/privacy">Privacy</Link></footer>}
     </div>
   );
 }

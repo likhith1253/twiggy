@@ -1,5 +1,5 @@
 export type Route =
-  | { page: "home" | "connect" | "orders" | "profile" | "insights" | "missing" }
+  | { page: "home" | "connect" | "orders" | "profile" | "insights" | "privacy" | "missing" }
   | { page: "approve" | "group"; id: string };
 
 export function match(pathname: string): Route {
@@ -14,7 +14,7 @@ export function match(pathname: string): Route {
     }
   }
   if (first === "") return { page: "home" };
-  if (first === "connect" || first === "orders" || first === "profile" || first === "insights")
+  if (first === "connect" || first === "orders" || first === "profile" || first === "insights" || first === "privacy")
     return { page: first };
   return { page: "missing" };
 }

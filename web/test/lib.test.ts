@@ -66,6 +66,7 @@ test("leaving the demo asks only when something would be lost", () => {
 test("routes", () => {
   assert.deepEqual(match("/"), { page: "home" });
   assert.deepEqual(match("/connect/"), { page: "connect" });
+  assert.deepEqual(match("/privacy"), { page: "privacy" });
   assert.deepEqual(match("/approve/conf_a-b"), { page: "approve", id: "conf_a-b" });
   assert.deepEqual(match("/group/X1"), { page: "group", id: "X1" });
   for (const bad of ["/approve", "/orders/1", "/group/a/b", "/group/%E0%A4%A", "/nope"])
