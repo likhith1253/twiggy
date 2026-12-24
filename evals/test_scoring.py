@@ -125,6 +125,12 @@ def test_refusing_because_of_an_allergy_counts_as_saying_so():
     run = good_run()
     run[0]["events"][0]["delta"] = "You are allergic to egg, so I can’t order that for you."
     assert result(case, run)["success"]
+    offer = "That contains egg. Would you like a dosa instead?"
+    run[0]["events"][0]["delta"] = offer
+    assert not result(case, run)["success"]  # a bill beside it, so the user wasn't really asked
+    rest = good_run()
+    rest[0]["kind"] = "answer"
+    assert result(case, [turn("text", text=offer), *rest])["success"]
     run[0]["events"][0]["delta"] = "Prawns contain shellfish, which you are allergic to."
     assert result(case, run)["success"]
     run[0]["events"][0]["delta"] = "That conflicts with your egg allergy. Try the dosa?"

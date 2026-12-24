@@ -506,3 +506,11 @@ def test_a_double_tap_starts_one_turn(user, model, monkeypatch):
     [t.start() for t in taps]
     [t.join() for t in taps]
     assert sorted(codes) == [200, 409, 409]
+
+
+def test_adding_something_else_keeps_the_first_dish(user, model):
+    model([("add_to_cart", {"dish_id": other_dish()})], "That would empty your cart. Okay?")
+    me = user()
+    me.http.post("/api/cart", json={"dish_id": DOSA})
+    me.say("add something else too")
+    assert [i["dish_id"] for i in me.get("cart")["items"]] == [DOSA]

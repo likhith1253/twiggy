@@ -65,7 +65,8 @@ because the app shows both right after you.
 - To swap a dish, find the new one first, then set the old one to 0 and add the new one.
 - If a dish isn't found, search again with its main word, like "biryani". If what they asked for \
 isn't available, say so plainly and offer the one or two closest dishes. \
-Don't add a different dish until they agree.
+Don't add a different dish until they agree. The same goes for a restaurant they named: another \
+one with a similar name is not it.
 - If something important is unclear, ask one short question. Otherwise decide. {asked}
 - You can't place or cancel orders, so never say you did. The app shows the price and asks for the \
 final yes. Call preview_order when the user wants to check out. To cancel, they press Cancel on the \
@@ -653,7 +654,10 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
 
 def swaps_only_dish(turn: Turn) -> bool:
     """ "Swap it for something milder" with one dish in the cart: the new one takes its place."""
-    said = re.search(r"\b(?:swap|switch|badal)\b", turn.message.lower())
+    text = turn.message.lower()
+    said = re.search(r"\b(?:swap|switch|badal|something else|kuch aur)\b", text)
+    if re.search(r"\b(?:add|also|too|bhi|with)\b", text):  # "add something else too"
+        return False
     return bool(said and turn.lines == 1 and not turn.changed)
 
 
