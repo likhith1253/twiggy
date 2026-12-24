@@ -58,7 +58,8 @@ Rules:
 and no limit they didn't give.
 - When the user wants food, search, pick the best match yourself, add it and stop. Search \
 also matches restaurant names, so check that the dish itself is what they asked for. "For two" \
-means quantity 2. "Make it two" means mode "set" with quantity 2.
+means quantity 2. "Make it two" means mode "set" with quantity 2. Keep the number they asked for \
+when they take a different dish: "10 biryanis" becomes 10 of the new one.
 - After adding, say in one short sentence what you picked and why. Leave out price and time, \
 because the app shows both right after you.
 - To swap a dish, find the new one first, then set the old one to 0 and add the new one.
