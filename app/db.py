@@ -28,6 +28,7 @@ def pool() -> ConnectionPool:
             "row_factory": dict_row,
             "connect_timeout": 5,
             "tcp_user_timeout": 10_000,  # give up on a database that stopped answering
+            "prepare_threshold": None,  # or a deploy that adds a column breaks the running server
         },
         check=ConnectionPool.check_connection,  # Neon drops connections when it sleeps
         open=True,
