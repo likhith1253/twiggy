@@ -466,7 +466,8 @@ legend {
   z-index: 2;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 10px;
+  white-space: nowrap;
   min-height: 60px;
   padding: 4px var(--gap);
   background: var(--field);
@@ -498,9 +499,20 @@ legend {
   background: var(--rani);
   color: #fff;
 }
+.demo-mark {
+  padding: 1px 8px 0;
+  border: 2px solid currentColor;
+  border-radius: 5px;
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+.top .leave {
+  flex: none;
+}
 .top nav {
   display: flex;
   gap: 2px;
+  margin-left: auto;
 }
 .top nav a {
   display: flex;
@@ -1434,6 +1446,30 @@ aside.cart {
   rotate: -4deg;
 }
 
+.google {
+  margin-bottom: 16px;
+}
+
+/* ---------- paying ---------- */
+.pay {
+  margin: 16px 0;
+}
+.pay p {
+  margin: 0 0 12px;
+}
+.pay p:empty {
+  display: none;
+}
+.bank {
+  padding: 16px;
+  border: 2px dashed var(--edge);
+  border-radius: 12px;
+  background: var(--sunk);
+}
+.bank h3 {
+  margin-top: 0;
+}
+
 /* ---------- an order on its way ---------- */
 .journey {
   --hue: var(--haldi);
@@ -1874,6 +1910,7 @@ pre {
   white-space: pre-wrap;
 }
 .sheet {
+  white-space: normal; /* one opens from the top bar */
   width: 100%;
   max-width: 480px;
   max-height: 90dvh;
@@ -1974,6 +2011,10 @@ pre {
   }
   .burger {
     display: grid;
+    order: 1;
+  }
+  .top .leave {
+    margin-left: auto;
   }
   .top nav {
     display: none;
@@ -1999,6 +2040,23 @@ pre {
   }
   .top nav a[aria-current] {
     box-shadow: inset 8px 0 currentColor;
+  }
+}
+/* No room for the marker here; the "Exit demo" button still names the demo. */
+@media (max-width: 480px), (min-width: 861px) and (max-width: 960px) {
+  .demo-mark {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .top:has(.leave) {
+    gap: 4px;
+  }
+  .top:has(.leave) .brand {
+    font-size: 1.15rem;
+  }
+  .top .leave {
+    padding: 6px 10px;
   }
 }
 @media (max-width: 760px) {

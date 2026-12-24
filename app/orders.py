@@ -203,6 +203,11 @@ def snapshot(conn, caller: Caller) -> dict:
     user, items = caller.user, lines(conn, caller)
     if not items:
         raise Rule("EMPTY_CART", "The cart is empty. Add a dish first.")
+    if not user["profile_done"]:
+        raise Rule(
+            "PROFILE_NEEDED",
+            "The user must save their diet and allergies on their Twiggy profile page first.",
+        )
     for i in items:
         check_dish(i, user, *eater(i, user))
     cart = show(conn, caller)
@@ -296,7 +301,7 @@ def place(caller: Caller, confirmation_id: str) -> dict:
         ).fetchone()
         if not quote:
             raise Rule("BAD_CONFIRMATION", "Unknown confirmation id. Call preview_order first.")
-        done = conn.execute("SELECT * FROM orders WHERE quote_id = %s", (quote["id"],)).fetchone()
+        done = conn.execute(ORDER_SQL + "WHERE o.quote_id = %s", (quote["id"],)).fetchone()
         if done and done["cancelled_at"]:
             raise Rule("CANCELLED", "That order was cancelled. Call preview_order to order again.")
         if done:  # a retry must never buy dinner twice
@@ -423,6 +428,11 @@ def pending(caller: Caller, confirmation_id: str) -> dict:
 
 # ---------- after ordering ----------
 
+ORDER_SQL = """SELECT o.*, coalesce(
+    (SELECT p.status FROM payments p WHERE p.order_id = o.id AND p.status IN ('paid', 'refunded')
+     ORDER BY p.status LIMIT 1), 'on_delivery') AS payment
+FROM orders o """  # "paid" sorts before "refunded": a second payment that went back doesn't matter
+
 
 def timeline(order: dict) -> list[tuple[str, float]]:
     """When each status starts, in minutes of order time. The order of this list is the only
@@ -457,6 +467,7 @@ def describe(order: dict, now: datetime | None = None) -> dict:
         "restaurant": snap["restaurant"],
         "items": snap["items"],
         "total": order["total"],
+        "payment": order.get("payment", "on_delivery"),  # a new order has no payments yet
         "ride_minutes": max(1, snap["ride_minutes"]),
         "address": snap["address"],
         "placed_at": order["placed_at"].isoformat(),
@@ -467,8 +478,8 @@ def describe(order: dict, now: datetime | None = None) -> dict:
 def find(conn, caller: Caller, order_id: str | None, lock: bool = False) -> dict:
     """The given order, or the latest one."""
     order = conn.execute(
-        "SELECT * FROM orders WHERE user_id = %s AND (%s::text IS NULL OR id = %s)"
-        " ORDER BY placed_at DESC LIMIT 1" + (" FOR UPDATE" if lock else ""),
+        ORDER_SQL + "WHERE o.user_id = %s AND (%s::text IS NULL OR o.id = %s)"
+        " ORDER BY o.placed_at DESC LIMIT 1" + (" FOR UPDATE OF o" if lock else ""),
         (caller.id, order_id, order_id),
     ).fetchone()
     if not order:
@@ -485,7 +496,7 @@ def track(caller: Caller, order_id: str | None = None) -> dict:
 def history(caller: Caller, limit: int = 20) -> list[dict]:
     with tx() as conn:
         rows = conn.execute(
-            "SELECT * FROM orders WHERE user_id = %s ORDER BY placed_at DESC LIMIT %s",
+            ORDER_SQL + "WHERE o.user_id = %s ORDER BY o.placed_at DESC LIMIT %s",
             (caller.id, limit),
         ).fetchall()
     return [describe(r) for r in rows]
@@ -502,8 +513,11 @@ def cancel(caller: Caller, order_id: str) -> dict:
             return describe(order)
         if state not in ("PLACED", "ACCEPTED"):
             raise Rule("TOO_LATE", f"The order is already {state}, so it can't be cancelled.")
-        order = conn.execute(
-            "UPDATE orders SET cancelled_at = now() WHERE id = %s RETURNING *", (order["id"],)
-        ).fetchone()
+        conn.execute("UPDATE orders SET cancelled_at = now() WHERE id = %s", (order["id"],))
+        conn.execute(
+            "UPDATE payments SET status = 'refunded', updated_at = now()"
+            " WHERE order_id = %s AND status = 'paid'",
+            (order["id"],),
+        )
         log(conn, caller.id, caller.label, "cancelled", order=order["id"])
-        return describe(order)
+        return describe(find(conn, caller, order["id"]))

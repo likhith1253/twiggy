@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Border, DishArt, Tiffin } from "../art";
 import { api, ApiError, messageOf, type Cart } from "../lib/api";
 import { forgetGroup, GROUP, type CartControl } from "../lib/cart";
 import { rupees } from "../lib/format";
 import { useAction, usePoll } from "../lib/hooks";
-import { Alert, Money } from "./bits";
+import { Alert, Money, Sheet } from "./bits";
 
 export function CartPanel({ control, busy, onReview }: { control: CartControl; busy: boolean; onReview: () => void }) {
   const { cart, error, step } = control;
@@ -213,39 +213,5 @@ export function CopyRow({ label, value }: { label: string; value: string }) {
         <code ref={box}>{value}</code>
       </pre>
     </div>
-  );
-}
-
-type SheetProps = { title: string; onClose: () => void; children: ReactNode; className?: string };
-
-/** A native dialog, so focus stays inside it and Esc closes it. */
-export function Sheet({ title, onClose, children, className = "" }: SheetProps) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className={`sheet ${className}`}
-      aria-labelledby="sheet-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onClick={(e) => e.target === ref.current && onClose()}
-    >
-      <div className="sheet-body">
-        <header>
-          <h2 id="sheet-title">{title}</h2>
-          <button className="btn small" onClick={onClose}>
-            Close
-          </button>
-        </header>
-        {children}
-      </div>
-    </dialog>
   );
 }

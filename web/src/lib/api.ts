@@ -7,6 +7,7 @@ export type User = {
   city: string;
   address: string;
   budget: number;
+  profile_done: boolean;
 };
 export type Item = {
   dish_id: string;
@@ -49,6 +50,7 @@ export type Order = {
   restaurant: { id: string; name: string };
   items: Item[];
   total: number;
+  payment?: "on_delivery" | "paid" | "refunded"; // missing in chats saved before payments existed
   address: string;
   placed_at: string;
   receipt: Receipt;
@@ -105,6 +107,9 @@ const PLAIN: Record<string, string> = {
   BAD_CONFIRMATION: "This order can't be confirmed any more. Check prices again to continue.",
   EMPTY_CART: "Your cart is empty. Add a dish first.",
   TOO_LATE: "The kitchen has already started, so this order can't be cancelled.",
+  PAY_CLOSED: "This order is over, so there is nothing left to pay online.",
+  BANK_SILENT: "The bank didn't answer. We checked and nothing was taken, so you can try again.",
+  PROFILE_NEEDED: "Save your diet and allergies in your profile first, so we only offer food you can eat.",
   BAD_QUANTITY: "You can order up to 50 of one dish.",
 };
 

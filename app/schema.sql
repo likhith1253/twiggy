@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS users (
     created_at    timestamptz NOT NULL DEFAULT now()
 );
 
+-- CREATE TABLE skips a table that exists, so later columns are added here.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub text UNIQUE; -- Google's id for the person
+-- false until someone who came through Google has told us their diet and allergies
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_done boolean NOT NULL DEFAULT true;
+
 -- Only the SHA-256 of a token is stored, so a leaked table can't be used to log in.
 CREATE TABLE IF NOT EXISTS tokens (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -114,6 +119,20 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 CREATE INDEX IF NOT EXISTS orders_user ON orders (user_id, placed_at DESC);
 CREATE INDEX IF NOT EXISTS orders_token ON orders (token_id, placed_at); -- the daily limit
+
+-- Online payments with the test bank. An order can have several attempts, one open and one paid.
+CREATE TABLE IF NOT EXISTS payments (
+    id         text PRIMARY KEY,
+    order_id   text NOT NULL REFERENCES orders (id) ON DELETE CASCADE,
+    amount     integer NOT NULL CHECK (amount > 0),
+    status     text NOT NULL DEFAULT 'created'
+               CHECK (status IN ('created', 'paid', 'failed', 'refunded')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS payments_order ON payments (order_id);
+CREATE UNIQUE INDEX IF NOT EXISTS payments_one_open ON payments (order_id) WHERE status = 'created';
+CREATE UNIQUE INDEX IF NOT EXISTS payments_one_paid ON payments (order_id) WHERE status = 'paid';
 
 -- Append only. Searches older than 90 days are cleared when the app starts.
 CREATE TABLE IF NOT EXISTS events (

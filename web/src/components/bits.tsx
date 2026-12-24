@@ -156,3 +156,37 @@ export const Masthead = ({ title, children }: { title: string; children?: ReactN
     {children}
   </header>
 );
+
+type SheetProps = { title: string; onClose: () => void; children: ReactNode; className?: string };
+
+/** A native dialog, so focus stays inside it and Esc closes it. */
+export function Sheet({ title, onClose, children, className = "" }: SheetProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className={`sheet ${className}`}
+      aria-labelledby="sheet-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => e.target === ref.current && onClose()}
+    >
+      <div className="sheet-body">
+        <header>
+          <h2 id="sheet-title">{title}</h2>
+          <button className="btn small" onClick={onClose}>
+            Close
+          </button>
+        </header>
+        {children}
+      </div>
+    </dialog>
+  );
+}

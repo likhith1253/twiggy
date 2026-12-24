@@ -17,8 +17,8 @@ const { SpeechRecognition, webkitSpeechRecognition } = window as Speech;
 const Recognizer = SpeechRecognition ?? webkitSpeechRecognition;
 
 const PROBLEMS: Record<string, string> = {
-  "not-allowed": "Allow the microphone in your browser to speak.",
-  "no-speech": "Didn't hear anything. Try again.",
+  "not-allowed": "Allow the microphone in your browser to speak, or just type.",
+  "no-speech": "Didn't hear anything. Try again, or type.",
   network: "Voice needs a connection. Type instead.",
 };
 
@@ -53,7 +53,7 @@ export function Voice({ onText, onEnd }: { onText: (text: string) => void; onEnd
   }
   return (
     <>
-      <button type="button" className={on ? "round on" : "round"} aria-pressed={on} aria-label="Speak" title="Speak" onClick={toggle}>
+      <button type="button" className={on ? "round on" : "round"} aria-pressed={on} aria-label="Speak instead of typing" title="Speak instead of typing" onClick={toggle}>
         <Icon name="mic" />
       </button>
       <button
@@ -72,6 +72,7 @@ export function Voice({ onText, onEnd }: { onText: (text: string) => void; onEnd
   );
 }
 
+export const canListen = !!Recognizer;
 export const canSpeak = "speechSynthesis" in window;
 export function speak(text: string) {
   speechSynthesis.cancel();

@@ -24,9 +24,11 @@ flowchart TD
 | [app/policy.py](app/policy.py) | Can this person eat this dish? |
 | [app/catalog.py](app/catalog.py) | Search, menus, arrival time |
 | [app/orders.py](app/orders.py) | Cart, preview, place, approve, track, cancel |
+| [app/payments.py](app/payments.py) | Test payments, bank messages, refunds |
 | [app/accounts.py](app/accounts.py) | Users, tokens and permissions |
 | [app/mcp_server.py](app/mcp_server.py) | The 8 tools, a thin layer over catalog and orders |
 | [app/oauth.py](app/oauth.py) | Sign in for assistants that can't use a pasted token |
+| [app/google.py](app/google.py) | Continue with Google |
 | [app/genie.py](app/genie.py), [app/llm.py](app/llm.py) | The chat agent and the model call |
 | [app/groups.py](app/groups.py), [app/insights.py](app/insights.py) | Group orders, suggestions, totals |
 | [app/api.py](app/api.py) | REST for the web app, and the eval token |
@@ -63,6 +65,21 @@ sequenceDiagram
 - **Checked again at the end.** The restaurant may close or the user may add an allergy between preview and order.
 - **A receipt for each order** records which assistant placed it, what it was allowed to do, and how we know the user agreed: `agent_asserted` (only the AI says so) or `human_tapped` (approved while logged in on Twiggy).
 
+## Paying
+
+The order is placed first and is pay on delivery. Paying online is an extra step on an order that already exists, so money can never be taken for an order that wasn't placed. The bank is a test one with three endings: approve, decline, and approve but lose the reply.
+
+| What goes wrong | What happens |
+|---|---|
+| Pay is clicked many times | One payment. The page sends one request, and a unique index allows one open and one paid payment per order |
+| The bank's reply is lost | The page reads the order again and shows what really happened |
+| The bank repeats a message, or sends "failed" after "paid" | Only the first change counts |
+| The payment lands while the order is being cancelled | Both lock the order row, so it always ends as refunded |
+| The payment lands after delivery, or a second one does | Refunded at once |
+| Someone fakes a bank message | HMAC signature over the time and the body, refused after five minutes. The amount must match the order too |
+
+Only the logged-in person can pay. An assistant's token can't.
+
 ## Permission for each assistant
 
 Every token carries one permission, chosen by the user.
@@ -83,6 +100,7 @@ The model searches and fills the cart. Plain code makes the decisions that matte
 - **Act** otherwise, then show the preview and wait.
 - **A yes is matched by code**, in English, Hindi or Hinglish, and the whole message has to be a yes. "Yes but make it two" is an edit.
 - **The model can't order.** It never sees `place_order`, and its token is `cart`, so the server would refuse anyway.
+- **Genie can't make up a price.** A sentence with a rupee amount that no tool or user gave is held back, and the model has to look again. A small backup model once offered a dessert that no search had returned.
 - **Limits like "under 300" are read by code too** and added to the search if the model leaves them out.
 
 ## Many people at once
@@ -113,6 +131,7 @@ On the live site, 60 people at once got all 720 requests answered, again with no
 | Talking the model into a purchase | Its token is `cart`. Only a yes matched by code, or a tap, places an order |
 | Password guessing | 20 tries a minute per address and 10 per account, scrypt, and the same reply and timing for unknown emails |
 | Stolen database | Tokens and passwords are stored as hashes |
+| Taking over an account through Google | An email that already has an account is never linked, because sign-up doesn't verify emails. State, nonce and PKCE on every login |
 | Fake sign-in pages and redirects | Redirect addresses must match exactly, use https and hold no user name. The consent page shows where you will be sent |
 | Other sites acting as you | SameSite cookies, JSON-only bodies, no CORS, and pages can't be framed |
 | Injected scripts | React escapes all text, and the content security policy allows only our own scripts |
@@ -134,6 +153,7 @@ erDiagram
     group_members ||--o{ cart_items : picks
     users ||--o{ quotes : previews
     quotes ||--o| orders : becomes
+    orders ||--o{ payments : "paid by"
     users ||--o{ events : "log of what happened"
 ```
 
@@ -153,8 +173,9 @@ erDiagram
 |---|---|---|
 | One service | One deploy, one place for the rules | Parts can't scale separately |
 | Postgres | An order touches the cart, the quote and the log together, so it needs transactions | A fixed schema |
-| Own agent loop, no framework | About 50 lines that can be read top to bottom | We write our own streaming and retries |
+| Own agent loop, no framework | Under 100 lines that can be read top to bottom | We write our own streaming and retries |
 | Search filters in Python | The same diet and allergen function is used by search, cart and order | Checks a city's 500 dishes in memory for each search |
+| Order first, payment second | The worst failure, paid but no food ordered, can't happen | An unpaid order is collected at the door |
 | Order status worked out from the clock | No background worker, nothing lost in a restart | It is a simulation |
 | Status pushed with SSE | One-way updates over plain HTTP | The server checks every five seconds for each open page |
 | Two MCP addresses | Some apps ignore a pasted token once a server mentions OAuth | One more address to explain |

@@ -6,7 +6,7 @@ import { Alert } from "../components/bits";
 import { DeliveryFields, DietFields, readDiet } from "../components/fields";
 import { PassShow } from "../components/pass";
 import { api, type User } from "../lib/api";
-import { useAction } from "../lib/hooks";
+import { useAction, useLoad } from "../lib/hooks";
 import { useSky } from "../lib/sky";
 
 // The dish drawings are heavy and below the first screen, so they come after it.
@@ -36,7 +36,10 @@ function TryDemo({ onUser }: { onUser: SignedIn }) {
       <button className="btn main huge" disabled={demo.busy} onClick={() => demo.run()}>
         {demo.busy ? "Setting up your account" : "Try the demo"}
       </button>
-      <p className="small">No typing. You get a fresh account: vegetarian, no peanut, Bengaluru, ₹500 budget.</p>
+      <p className="small">
+        No form to fill in. Order by typing or speaking. The demo account is vegetarian, no peanut, Bengaluru, ₹500 budget. Its cart and orders go away when
+        you exit.
+      </p>
       <Alert>{demo.error}</Alert>
     </>
   );
@@ -51,6 +54,7 @@ export function Landing({ onUser }: { onUser: SignedIn }) {
         <div className="hero-say">
           <h1 className="lettered">Hungry? Just say so.</h1>
           <p className="lead">Genie finds the food, fills your tiffin and waits for your yes.</p>
+          <Alert>{loginError()}</Alert>
           <div className="hero-go">
             <TryDemo onUser={onUser} />
           </div>
@@ -78,6 +82,15 @@ export function Landing({ onUser }: { onUser: SignedIn }) {
   );
 }
 
+const LOGIN_ERRORS: Record<string, string> = {
+  email_taken: "That email already has an account here. Log in with its password.",
+  google_failed: "Google login didn't finish. Try again, or use your email and password.",
+};
+const loginError = () => {
+  const code = new URLSearchParams(location.search).get("login");
+  return code ? (LOGIN_ERRORS[code] ?? LOGIN_ERRORS.google_failed) : "";
+};
+
 export function AuthCard({ onUser, demo, title }: { onUser: SignedIn; demo?: boolean; title?: string }) {
   const [mode, setMode] = useState<"signup" | "login">(title ? "login" : "signup");
   const submit = useAction(async (data: FormData) => {
@@ -89,6 +102,7 @@ export function AuthCard({ onUser, demo, title }: { onUser: SignedIn; demo?: boo
     );
   });
   const isNew = mode === "signup";
+  const options = useLoad<{ google: boolean }>("/api/auth/options");
   return (
     <section className="panel auth" id="start" aria-label="Get started">
       {title && <h1>{title}</h1>}
@@ -96,6 +110,11 @@ export function AuthCard({ onUser, demo, title }: { onUser: SignedIn; demo?: boo
         <div className="demo">
           <TryDemo onUser={onUser} />
         </div>
+      )}
+      {options.data?.google && (
+        <a className="btn full google" href="/api/auth/google">
+          Continue with Google
+        </a>
       )}
       <div className="tabs">
         <button aria-pressed={isNew} onClick={() => setMode("signup")}>

@@ -5,9 +5,9 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, ValidationError
 
-from . import accounts, catalog, orders
+from . import accounts, catalog, orders, payments
 from .accounts import Caller
 from .db import digest, tx
 from .limits import too_many
@@ -95,7 +95,8 @@ class Confirmation(BaseModel):
 
 
 def profile(user: dict) -> dict:
-    return {k: user[k] for k in ("name", "email", "diet", "allergens", "city", "address", "budget")}
+    keys = "name", "email", "diet", "allergens", "city", "address", "budget", "profile_done"
+    return {k: user[k] for k in keys}
 
 
 def start_session(response: Response, user: dict) -> dict:
@@ -267,7 +268,7 @@ async def live(order_id: str, caller: Anyone):
     async def stream():
         order, seen = first, None
         while True:
-            state = (order["status"], order["minutes_left"])
+            state = (order["status"], order["minutes_left"], order["payment"])
             # An unchanged order still sends a comment, so a dead connection is noticed.
             yield f"data: {json.dumps(order)}\n\n" if state != seen else ": still here\n\n"
             seen = state
@@ -279,6 +280,35 @@ async def live(order_id: str, caller: Anyone):
             order = await run_in_threadpool(orders.track, caller, order_id)
 
     return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+@router.post("/orders/{order_id}/pay")
+def pay(order_id: str, caller: Session):
+    return payments.start(caller, order_id)
+
+
+class BankChoice(BaseModel):
+    outcome: payments.Outcome
+
+
+@router.post("/test-bank/{payment_id}")
+def test_bank(payment_id: str, body: BankChoice, caller: Session):
+    return payments.test_bank(caller, payment_id, body.outcome)
+
+
+async def signed_body(request: Request, x_signature: Annotated[str, Header()] = "") -> bytes:
+    body = await request.body()
+    payments.verify(body, x_signature)
+    return body
+
+
+@router.post("/payments/webhook")
+def bank_message(body: Annotated[bytes, Depends(signed_body)]):
+    try:
+        message = payments.BankMessage.model_validate_json(body)
+    except ValidationError:
+        raise HTTPException(400, "Not a payment message.") from None
+    return {"status": payments.receive(message)}
 
 
 @router.get("/approvals/{confirmation_id}")

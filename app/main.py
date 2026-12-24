@@ -16,7 +16,7 @@ from psycopg import DataError, OperationalError
 from starlette.exceptions import HTTPException as AnyHTTPException
 from starlette.routing import Route
 
-from . import genie, groups, insights, mcp_server, oauth
+from . import genie, google, groups, insights, mcp_server, oauth
 from .api import router
 from .db import Rule, tx
 from .limits import RateLimit
@@ -123,6 +123,7 @@ app.add_middleware(RateLimit)
 app.add_middleware(RequestLog)  # added last, so it sees every request first
 app.include_router(router)
 app.include_router(oauth.router)
+app.include_router(google.router)
 app.include_router(genie.router)
 app.include_router(groups.router)
 app.include_router(insights.router)
@@ -137,6 +138,8 @@ def refuse(request: Request, rule: Rule):
         "NOT_FOUND": 404,
         "BAD_LOGIN": 401,
         "NOT_ALLOWED": 403,
+        "BAD_SIGNATURE": 401,
+        "BANK_SILENT": 504,
         "CHAT_LIMIT": 429,
         "TRY_AGAIN": 503,
     }.get(rule.code, 409)

@@ -78,7 +78,17 @@ def city_centre(conn, city: str) -> dict:
 
 
 def create_user(
-    conn, *, name, diet, allergens, city, budget, address=None, email=None, password_hash=None
+    conn,
+    *,
+    name,
+    diet,
+    allergens,
+    city,
+    budget,
+    address=None,
+    email=None,
+    password_hash=None,
+    google_sub=None,
 ) -> dict:
     if diet not in DIETS:
         raise Rule("BAD_DIET", f"diet must be one of {', '.join(DIETS)}")
@@ -86,8 +96,9 @@ def create_user(
     place = city_centre(conn, city)
     user = conn.execute(
         "INSERT INTO users (email, password_hash, name, diet, allergens, city, address, lat, lng,"
-        " budget) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-        "ON CONFLICT (email) DO NOTHING RETURNING *",
+        " budget, google_sub, profile_done)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT DO NOTHING RETURNING *",
         (
             email and email.strip().lower(),
             password_hash,
@@ -99,6 +110,8 @@ def create_user(
             place["lat"],
             place["lng"],
             budget,
+            google_sub,
+            google_sub is None,  # Google doesn't know what someone can eat
         ),
     ).fetchone()
     if not user:
@@ -121,7 +134,8 @@ def update_profile(caller: Caller, changes: dict, new_allergens: tuple | list = 
         place = city_centre(conn, user["city"])
         return conn.execute(
             "UPDATE users SET name = %s, diet = %s, allergens = %s, city = %s, address = %s,"
-            " lat = %s, lng = %s, budget = %s WHERE id = %s RETURNING *",
+            " lat = %s, lng = %s, budget = %s, profile_done = profile_done OR %s"
+            " WHERE id = %s RETURNING *",
             (
                 user["name"],
                 user["diet"],
@@ -131,6 +145,7 @@ def update_profile(caller: Caller, changes: dict, new_allergens: tuple | list = 
                 place["lat"],
                 place["lng"],
                 user["budget"],
+                {"diet", "allergens"} <= changes.keys(),
                 caller.id,
             ),
         ).fetchone()
@@ -141,9 +156,10 @@ def login(email: str, password: str) -> dict:
         user = conn.execute(
             "SELECT * FROM users WHERE email = %s", (email.strip().lower(),)
         ).fetchone()
-    # Hash even when the user is missing, so timing doesn't reveal which emails exist.
-    ok = check_password(password, user["password_hash"] if user else DUMMY_HASH)
-    if not (user and ok):
+    # Someone who uses Google has no password. Hash anyway, so timing doesn't reveal who exists.
+    stored = user and user["password_hash"]
+    ok = check_password(password, stored or DUMMY_HASH)
+    if not (stored and ok):
         raise Rule("BAD_LOGIN", "Wrong email or password.")
     return user
 

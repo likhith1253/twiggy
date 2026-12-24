@@ -7,6 +7,7 @@ import { rideProgress } from "../lib/ride";
 import { useSky } from "../lib/sky";
 import { Alert, Sign } from "./bits";
 import { slipText } from "./pass";
+import { Pay } from "./pay";
 
 export function Bill({ order, art }: { order: Pick<Snapshot, "items" | "total">; art?: boolean }) {
   return (
@@ -109,7 +110,7 @@ export function PreviewCard(props: {
             </button>
           </div>
           <p className="muted small">
-            Price held for <span className="num">{countdown(left)}</span>. No payment is taken in this demo.
+            Price held for <span className="num">{countdown(left)}</span>. After ordering, pay online or on delivery. No real money moves.
           </p>
         </>
       )}
@@ -224,6 +225,7 @@ export function Tracker({ first }: { first: Order }) {
           ))}
         </ol>
       )}
+      <Pay order={order} onOrder={setOrder} over={isOver(order)} />
       {lost && <Sign message="Connection lost. Reconnecting now, so the status may be a little old." />}
       <Alert>{cancel.error}</Alert>
       <OrderDetails order={order} />
@@ -258,6 +260,8 @@ export function OrderDetails({ order }: { order: Order }) {
         <dd>{evidenceText(receipt)}</dd>
         <dt>Checked before ordering</dt>
         <dd>{receipt.checks.join(", ")}</dd>
+        <dt>Payment</dt>
+        <dd>{order.payment === "paid" ? "Paid online" : order.payment === "refunded" ? "Refunded" : "On delivery"}</dd>
         <dt>Address</dt>
         <dd>{order.address}</dd>
         <dt>Order number</dt>

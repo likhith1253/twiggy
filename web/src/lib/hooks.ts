@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { api, ApiError, messageOf } from "./api";
 import { still } from "./motion";
@@ -58,8 +58,10 @@ export function usePoll(tick: () => void, ms: number, on = true) {
 export function useAction<A extends unknown[]>(action: (...args: A) => Promise<void>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const running = useRef(false); // `busy` changes only after a redraw, too late for a double click
   async function run(...args: A) {
-    if (busy) return;
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setError("");
     try {
@@ -67,6 +69,7 @@ export function useAction<A extends unknown[]>(action: (...args: A) => Promise<v
     } catch (e) {
       setError(messageOf(e));
     } finally {
+      running.current = false;
       setBusy(false);
     }
   }

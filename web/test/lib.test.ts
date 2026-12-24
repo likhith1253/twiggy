@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blocks, countdown, rupees } from "../src/lib/format.ts";
+import { atStake, isGuest } from "../src/lib/guest.ts";
 import { rideProgress } from "../src/lib/ride.ts";
 import { match } from "../src/lib/router.ts";
 import { sseParser } from "../src/lib/sse.ts";
@@ -50,6 +51,16 @@ test("the rider waits, moves forward only, and arrives when the server says so",
   assert.equal(rideProgress(at("OUT_FOR_DELIVERY", 0)), 0.95);
   assert.equal(rideProgress(at("DELIVERED", 0), 0.95), 1);
   assert.equal(rideProgress({ status: "OUT_FOR_DELIVERY", minutes_left: 5 }, 0, 10), 0.5);
+});
+
+test("leaving the demo asks only when something would be lost", () => {
+  const user = (email: string) => ({ email }) as Parameters<typeof isGuest>[0];
+  assert.ok(isGuest(user("guest-1a2b@example.com")));
+  assert.ok(!isGuest(user("guest-1a2b@example.com.in")) && !isGuest(user("asha@example.com")));
+  const [none, some] = [{ items: [] }, { items: [{}] }] as unknown as Parameters<typeof atStake>[0][];
+  assert.equal(atStake(none, [{ status: "DELIVERED" }, { status: "CANCELLED" }]), "");
+  assert.match(atStake(some, []), /cart/);
+  assert.match(atStake(some, [{ status: "DELIVERED" }, { status: "PREPARING" }]), /on its way/);
 });
 
 test("routes", () => {

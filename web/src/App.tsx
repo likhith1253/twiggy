@@ -1,8 +1,11 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Icon, Link, Loading, Masthead, Problem } from "./components/bits";
+import { Leave } from "./components/leave";
 import { api, ApiError, messageOf, type User } from "./lib/api";
 import { forgetGroup } from "./lib/cart";
-import { navigate, usePath } from "./lib/hooks";
+import { isGuest } from "./lib/guest";
+import { usePath } from "./lib/hooks";
 import { skyPaint, useSky } from "./lib/sky";
 import { match, type Route } from "./lib/router";
 import { AuthCard, Landing } from "./pages/Landing";
@@ -23,6 +26,9 @@ const Insights = lazy(() => load.insights().then((m) => ({ default: m.Insights }
 const Profile = lazy(() => load.profile().then((m) => ({ default: m.Profile })));
 const Approve = lazy(() => load.approve().then((m) => ({ default: m.Approve })));
 const Group = lazy(() => load.group().then((m) => ({ default: m.Group })));
+
+/** Tells other open tabs that the account changed here, because they share its cookie. */
+const tabs = new BroadcastChannel("twiggy-session");
 
 /** A page that failed to download, usually after losing the connection. */
 class Safe extends Component<{ children: ReactNode }, { broken: boolean }> {
@@ -88,6 +94,7 @@ export default function App() {
   useEffect(() => {
     const out = () => setUser(null);
     addEventListener("signed-out", out);
+    tabs.onmessage = loadUser;
     void loadUser();
     return () => removeEventListener("signed-out", out);
   }, []);
@@ -110,11 +117,21 @@ export default function App() {
     }
   }, [path]);
 
-  async function logout() {
-    await api("/api/logout", { method: "POST" });
+  function signedIn(now: User) {
+    setUser(now);
+    tabs.postMessage(null);
+  }
+  function signedOut() {
     forgetGroup();
-    setUser(null);
-    navigate("/");
+    tabs.postMessage(null);
+    if (location.pathname !== "/") history.pushState(null, "", "/");
+    // Together, so the login card for the old page never flashes up.
+    flushSync(() => {
+      setUser(null);
+      dispatchEvent(new Event("popstate"));
+    });
+    scrollTo(0, 0);
+    main.current?.focus();
   }
 
   function page() {
@@ -133,21 +150,23 @@ export default function App() {
     if (error) return <Problem message={error} retry={loadUser} />;
     if (user === undefined) return <Loading what="Twiggy" />;
     if (user === null) {
-      if (route.page === "home") return <Landing onUser={setUser} />;
+      if (route.page === "home") return <Landing onUser={signedIn} />;
       // An approval belongs to one account, so a new demo account can't open it.
       const approving = route.page === "approve";
       return (
         <div className="page narrow">
-          <AuthCard onUser={setUser} demo={!approving} title={approving ? "Log in to see this order" : "Log in to continue"} />
+          <AuthCard onUser={signedIn} demo={!approving} title={approving ? "Log in to see this order" : "Log in to continue"} />
         </div>
       );
     }
-    if (route.page === "home") return <Chat user={user} />;
+    // Google doesn't know what someone can eat, so that comes before any food.
+    if (!user.profile_done) return <Profile onUser={setUser} onOut={signedOut} />;
+    if (route.page === "home") return <Chat key={user.email} user={user} />;
     if (route.page === "orders") return <Orders />;
     if (route.page === "connect") return <Connect />;
     if (route.page === "insights") return <Insights />;
     if (route.page === "approve") return <Approve key={route.id} id={route.id} />;
-    return <Profile onUser={setUser} onLogout={logout} />;
+    return <Profile onUser={setUser} onOut={signedOut} />;
   }
 
   const chatting = route.page === "home" && user;
@@ -161,6 +180,7 @@ export default function App() {
         <Link to="/" className="brand" aria-label="Twiggy Genie, home">
           twiggy <span>genie</span>
         </Link>
+        {user && isGuest(user) && <span className="demo-mark">Demo</span>}
         {user && route.page !== "group" && (
           <>
             <button className="round burger" aria-label="Menu" aria-expanded={open} aria-controls="nav" onClick={() => setOpen(!open)}>
@@ -175,6 +195,7 @@ export default function App() {
             </nav>
           </>
         )}
+        {user && <Leave key={user.email} user={user} onOut={signedOut} />}
       </header>
       <main id="main" ref={main} tabIndex={-1}>
         {!online && (
@@ -186,7 +207,7 @@ export default function App() {
           <Suspense fallback={<Loading what="the page" />}>{page()}</Suspense>
         </Safe>
       </main>
-      {!chatting && (user !== undefined || route.page === "group") && <footer>Twiggy Genie is a contest demo. No payment is taken and no food is delivered.</footer>}
+      {!chatting && (user !== undefined || route.page === "group") && <footer>Twiggy Genie is a contest demo. No real money is taken and no food is delivered.</footer>}
     </div>
   );
 }

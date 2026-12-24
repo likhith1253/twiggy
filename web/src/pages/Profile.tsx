@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Alert, Loading, Masthead, Problem } from "../components/bits";
 import { DeliveryFields, DietFields, readDiet } from "../components/fields";
+import { Leave } from "../components/leave";
 import { api, type User } from "../lib/api";
-import { useAction, useLoad } from "../lib/hooks";
+import { isGuest } from "../lib/guest";
+import { navigate, useAction, useLoad } from "../lib/hooks";
 
-type Props = { onUser: (u: User) => void; onLogout: () => Promise<void> };
+type Props = { onUser: (u: User) => void; onOut: () => void };
 
 /** Loaded fresh each time: Genie adds an allergy when you mention one, and saving must not undo that. */
 export function Profile(props: Props) {
@@ -14,7 +16,7 @@ export function Profile(props: Props) {
   return <Form user={data} {...props} />;
 }
 
-function Form({ user, onUser, onLogout }: Props & { user: User }) {
+function Form({ user, onUser, onOut }: Props & { user: User }) {
   const [saved, setSaved] = useState(false);
   const save = useAction(async (data: FormData) => {
     setSaved(false);
@@ -26,12 +28,16 @@ function Form({ user, onUser, onLogout }: Props & { user: User }) {
       }),
     );
     setSaved(true);
+    if (!user.profile_done) navigate("/");
   });
-  const logout = useAction(onLogout);
   return (
     <div className="page">
-      <Masthead title="Your profile">
-        <p>Genie and every connected assistant follow these.</p>
+      <Masthead title={user.profile_done ? "Your profile" : "What can you eat?"}>
+        <p>
+          {user.profile_done
+            ? "Genie and every connected assistant follow these."
+            : "Set your diet, allergies and address once. Genie and every connected assistant follow them."}
+        </p>
       </Masthead>
       <form
         className="panel"
@@ -50,20 +56,17 @@ function Form({ user, onUser, onLogout }: Props & { user: User }) {
         <Alert>{save.error}</Alert>
         <div className="row">
           <button className="btn main" disabled={save.busy}>
-            Save changes
+            {user.profile_done ? "Save changes" : "Save and start ordering"}
           </button>
           <span role="status">{saved && "Saved"}</span>
         </div>
       </form>
       <p className="muted">
-        {/^guest-.+@example\.com$/.test(user.email)
-          ? "This is a demo account. If you log out, you can't get back into it."
+        {isGuest(user)
+          ? "This is a demo account. Its cart and orders go away when you exit, and you can't get them back."
           : `Logged in as ${user.email}`}
       </p>
-      <Alert>{logout.error}</Alert>
-      <button className="btn" disabled={logout.busy} onClick={() => logout.run()}>
-        Log out
-      </button>
+      <Leave user={user} onOut={onOut} />
     </div>
   );
 }

@@ -166,6 +166,10 @@ class Order(TypedDict):
     restaurant: RestaurantRef
     items: list[Item]
     total: int
+    payment: Annotated[
+        Literal["on_delivery", "paid", "refunded"],
+        Field(description="The user can pay online on Twiggy, or on delivery"),
+    ]
     address: str
     placed_at: str
 

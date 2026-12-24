@@ -1,10 +1,10 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Border, Steam, Street, Tiffin } from "../art";
-import { Icon, Loading, Money, RichText, Sign, Streamed } from "../components/bits";
-import { CartHead, CartPanel, Sheet, tiers } from "../components/cart";
+import { Icon, Loading, Money, RichText, Sheet, Sign, Streamed } from "../components/bits";
+import { CartHead, CartPanel, tiers } from "../components/cart";
 import { isOver, PreviewCard, Tracker, type PreviewState } from "../components/order";
 import { labelOf, Labels, usePicks, WeatherCredit, type Label } from "../components/picks";
-import { canSpeak, speak, Voice } from "../components/voice";
+import { canListen, canSpeak, speak, Voice } from "../components/voice";
 import { api, ApiError, messageOf, request, type Cart, type Order, type Pick, type Placed, type Preview, type User } from "../lib/api";
 import { useCart } from "../lib/cart";
 import { rupees } from "../lib/format";
@@ -111,6 +111,7 @@ export function Chat({ user }: { user: User }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const gone = useRef(false); // left mid-reply, so the rest of it must not speak, fly or send
 
   useEffect(() => {
     let live = true;
@@ -137,6 +138,7 @@ export function Chat({ user }: { user: User }) {
     void load();
     return () => {
       live = false;
+      gone.current = true;
       if (canSpeak) speechSynthesis.cancel();
     };
   }, []);
@@ -196,7 +198,7 @@ export function Chat({ user }: { user: User }) {
 
   /** Sends one message and shows the reply as it arrives. Returns false if Genie didn't finish. */
   async function send(message: string): Promise<boolean> {
-    if (busy || !message.trim()) return false;
+    if (gone.current || busy || !message.trim()) return false;
     setBusy(true);
     stick.current = true;
     push({ kind: "user", text: message });
@@ -206,6 +208,7 @@ export function Chat({ user }: { user: User }) {
     let settled = false; // this reply showed a card or placed the order
     let failed = "";
     function handle(f: Frame) {
+      if (gone.current) return;
       if (f.type === "text") {
         reply += f.delta;
         editReply((parts) => {
@@ -254,6 +257,7 @@ export function Chat({ user }: { user: User }) {
           ? e.message
           : "The connection dropped before Genie finished. Check your cart, then send it again.";
     }
+    if (gone.current) return false;
     // A reply that stopped halfway leaves tools running forever, so mark them.
     change((list) =>
       list.map((e) => (e.kind === "genie" ? { ...e, parts: e.parts.map((p) => (p.type === "tool" && p.ok === undefined ? { ...p, ok: false } : p)) } : e)),
@@ -366,7 +370,7 @@ export function Chat({ user }: { user: User }) {
                 <Border />
                 <h1>What are you hungry for, {user.name.split(" ")[0]}?</h1>
                 <p className="muted">
-                  Say it any way you like. Delivering in {user.city}, budget {rupees(user.budget)}.
+                  {canListen ? "Type it, or tap the mic and speak." : "Type it any way you like."} Delivering in {user.city}, budget {rupees(user.budget)}.
                 </p>
                 <ul className="starters">
                   {STARTERS.map((s) => (
@@ -455,7 +459,7 @@ export function Chat({ user }: { user: User }) {
           <textarea
             ref={box}
             aria-label="Message Genie"
-            placeholder="Masala dosa for two"
+            placeholder="Type your order"
             rows={1}
             maxLength={1000}
             value={text}
@@ -491,7 +495,7 @@ export function Chat({ user }: { user: User }) {
                   if (!e.target.checked) speechSynthesis.cancel();
                 }}
               />
-              Hands-free voice
+              Hands-free voice (optional)
             </label>
           )}
           {!!entries?.length && (

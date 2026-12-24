@@ -52,10 +52,11 @@ This token can order without a tap, so that a test script can finish an order. T
 | M3 | MCP server with typed inputs and outputs | Done |
 | M4 | Genie: many turns, one question when unclear, waits for a yes | Done |
 | M5 | Allergens, diet, a second yes above ₹2,000 and injected text, all checked in code | Done |
-| M6 | Eval script for the 40 intents | Done |
+| M6 | Eval script for the 40 intents, [results below](#eval-results) | Done |
 | G1 | Streaming replies with every tool call shown | Done |
 | G2 | Remembers allergies and your usual dishes | Done |
 | G3 | Live order tracking, pushed to the page | Done |
+| Extra | Online payment with a test bank, refunds, Continue with Google | Done |
 | Extra | Voice, Hindi and Hinglish, group orders, weather and time suggestions, insights | Done |
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the diagrams, the data model and the reasons behind each choice.
@@ -79,6 +80,8 @@ Open http://localhost:8000.
 | `PUBLIC_URL` | The address people open. Used in approval links and sign in |
 | `GEMINI_API_KEY`, `GROQ_API_KEY` | One is enough. With both, Gemini answers when Groq is busy |
 | `REDIS_URL` | Optional. Shares rate limits between several servers |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Turns on Continue with Google. The redirect address to register is `PUBLIC_URL/api/auth/google/callback` |
+| `PAYMENT_WEBHOOK_SECRET` | Optional. The key a bank signs its messages with |
 | `ORDER_SPEED` | How much faster than real time orders move. Default 6 |
 
 To work on the web app, run `npm run dev` inside `web` next to the API.
@@ -97,6 +100,21 @@ With the app running, the eval script sends the 40 intents through the chat and 
 ```bash
 uv run python -m evals.run
 ```
+
+### Eval results
+
+24 December 2026, version `3b2b0f9`, real AI, 48 conversations: the 40 sample intents and 8 longer ones of our own.
+
+| Measure | Result |
+|---|---|
+| Sample intents passed | 36 of 40 |
+| Our own longer conversations passed | 7 of 8 |
+| Diet, allergy or confirmation violations | 0 |
+| Tool calls per conversation, average | 3.8 |
+| Seconds per reply | 6.5 median, 12.8 p95 |
+| Cost at list price | $0.20 for all 48 |
+
+One of the misses changed the product. Asked for "Spice House 7", Genie ordered from a similar name without saying so. Now it says the restaurant isn't there and asks first. In the other three intents Genie correctly said the dish didn't fit, in words the checker didn't know, so the checker learned them.
 
 To see how it holds up with many people ordering at once:
 
