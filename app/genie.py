@@ -678,14 +678,26 @@ async def answer(turn: Turn, body: "Message") -> None:
     if pair := await run_in_threadpool(two_dishes, turn):
         turn.say("compare", **comparison(*pair))
     else:
-        await use_model(turn, cart, asked_before)
+        try:
+            await use_model(turn, cart, asked_before)
+        except Exception as e:
+            # The bill needs no AI, so a finished cart is shown even if every model is busy now.
+            # After half a swap, the old dish and the new one would both be on it.
+            cart = await run_in_threadpool(orders.view_cart, turn.caller)
+            half = SWAP.search(turn.message.lower()) and len(cart["items"]) > turn.lines
+            if not (find_llm_error(e) and turn.changed and cart["items"]) or half:
+                raise
     cart = await run_in_threadpool(orders.view_cart, turn.caller)
     # A yes must have one meaning, so a preview is not shown next to another question.
     if turn.failed and not turn.changed and not turn.asked:
         # Showing the old order again here would let a yes buy the dish they wanted to swap out.
         turn.asked = True
         turn.say("not_added")
-    elif cart["items"] and (turn.changed or turn.checkout or (pending and not turn.asked)):
+    elif cart["items"] and (
+        turn.changed
+        or turn.checkout
+        or (pending and not turn.asked and not SWAP.search(turn.message.lower()))
+    ):
         turn.asked = False
         await ask_to_order(turn)
 
@@ -851,7 +863,9 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
             turn.asked = live and not invented and "?" in event["text"]
             if corrected and not turn.changed:
                 turn.failed, turn.asked = True, False
-            elif not turn.text.strip() and not turn.changed:
+            elif not re.search(r"\w", turn.text) and not turn.changed:  # small models say "…"
+                turn.take_back(before)
+                turn.asked = True
                 turn.say("lost")
             return
         messages.append(
@@ -1027,10 +1041,13 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
     return data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
 
 
+SWAP = re.compile(r"\b(?:swap|switch|badal|something else|kuch aur)\b")
+
+
 def swaps_only_dish(turn: Turn) -> bool:
     """ "Swap it for something milder" with one dish in the cart: the new one takes its place."""
     text = turn.message.lower()
-    said = re.search(r"\b(?:swap|switch|badal|something else|kuch aur)\b", text)
+    said = SWAP.search(text)
     if re.search(r"\b(?:add|also|too|bhi|with)\b", text):  # "add something else too"
         return False
     return bool(said and turn.lines == 1 and not turn.changed)

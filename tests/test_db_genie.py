@@ -424,6 +424,32 @@ def test_a_swap_that_never_happened_is_taken_back(user, model):
         assert me.http.get("/api/chat").json()["messages"][-1]["text"].find("Dal Makhani") == -1
 
 
+def test_a_failed_swap_never_shows_the_old_bill(user, model):
+    """A small model once answered "…", and the old dish came back with "Should I order it?"."""
+    for reply in ("…", "Nothing milder there right now."):
+        me = user()
+        model([("add_to_cart", {"dish_id": DOSA})], "Added.")
+        assert me.say("a masala dosa")["preview"]
+        model(reply)
+        assert "preview" not in me.say("swap it for something less spicy")
+        assert me.text.strip() not in ("", "…")
+
+
+def test_a_filled_cart_gets_its_bill_when_the_models_run_out(user, model):
+    busy = llm.LLMError("The AI is busy right now.")
+    model([("add_to_cart", {"dish_id": DOSA})], busy)
+    assert user().say("a masala dosa")["preview"]
+
+    model(busy)
+    assert "error" in user().say("a masala dosa")
+
+    model([("add_to_cart", {"dish_id": other_dish()})], busy)  # the old dish was not removed yet
+    me = user()
+    me.http.post("/api/cart", json={"dish_id": DOSA})
+    got = me.say("swap it for something less spicy")
+    assert ("preview" in got) == (len(me.http.get("/api/cart").json()["items"]) == 1)
+
+
 def test_talking_about_the_dish_in_the_cart_is_no_false_claim(user, model):
     for message, reply in (
         ("tell me about it", "I picked the Mysore Masala Dosa because it's quick."),
