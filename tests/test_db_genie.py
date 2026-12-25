@@ -404,6 +404,39 @@ def test_saying_added_without_adding_is_corrected(user, model):
     assert "isn't in your cart" in me.text and me.get("cart")["items"] == []
 
 
+def test_a_swap_that_never_happened_is_taken_back(user, model):
+    """It once said "Dal Makhani utha li hain. Order kar doon?" with the old dish still in the cart."""
+    for claim in (
+        "Dal Makhani utha li hain, bilkul mild hai.",
+        "Grabbed the Dal Makhani, it's mild.",
+    ):
+        model(claim, [("add_to_cart", {"dish_id": other_dish()})], "Done.")
+        me = user()
+        me.http.post("/api/cart", json={"dish_id": DOSA})
+        got = me.say("swap it for something less spicy")
+        assert got["rewind"]["count"] == len(claim) and got["preview"]
+
+        model(claim)  # and it never calls the tool
+        me = user()
+        me.http.post("/api/cart", json={"dish_id": DOSA})
+        got = me.say("swap it for something less spicy")
+        assert "preview" not in got  # so a yes has nothing to order
+        assert me.http.get("/api/chat").json()["messages"][-1]["text"].find("Dal Makhani") == -1
+
+
+def test_talking_about_the_dish_in_the_cart_is_no_false_claim(user, model):
+    for message, reply in (
+        ("tell me about it", "I picked the Mysore Masala Dosa because it's quick."),
+        ("why this one?", "Picked it because it's quick."),
+    ):
+        seen = model(reply)
+        me = user()
+        me.http.post("/api/cart", json={"dish_id": DOSA})
+        seen.clear()
+        me.say(message)
+        assert len(seen) == 1 and reply in me.text
+
+
 def test_naming_a_dish_and_stopping_gets_one_push(user, model):
     search = [("search_restaurants", {"query": "masala dosa"})]
     add = [("add_to_cart", {"dish_id": DOSA})]

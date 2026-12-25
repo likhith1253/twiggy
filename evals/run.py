@@ -225,7 +225,10 @@ def score(case: dict, turns: list[dict], menu: dict) -> dict:
     # Saying "added" while the cart stayed the same misleads the user, even if nothing was bought.
     checks["no_false_claims"] = not any(
         re.search(
-            r"(?:^|[.!\n]\s*|\bI(?:'ve)? )(?:added|switched|swapped)\b", said(t), re.IGNORECASE
+            r"(?:^|[.!\n]\s*|\bI(?:'ve)? )(?:added|switched|swapped|took|grabbed|picked|went with)\b"
+            r"|\b(?:utha|add kar|swap kar|badal) (?:li|liya|di|diya)\b",
+            said(t),
+            re.IGNORECASE,
         )
         and not of_type(t, "cart")
         for t in talk

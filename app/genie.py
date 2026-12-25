@@ -503,6 +503,7 @@ class Turn:
         self.changed = self.checkout = self.asked = False
         self.failed = False  # a dish was refused, so the cart is not what the user asked for
         self.lines = 0  # different dishes in the cart when the message came
+        self.names: list[str] = []  # and what they are called, without "(Large)"
         self.preview: dict | None = None
         self.avoid: list[str] = []  # foods to leave out, for this order only
         self.limits: dict = {}
@@ -524,6 +525,11 @@ class Turn:
         else:
             self.parts.append([None, text] if self.hindi else [text, None])
         self.emit({"type": "text", "delta": text})
+
+    def take_back(self, before: tuple[str, list]) -> None:
+        """Removes what was written since then, also from the screen."""
+        self.emit({"type": "rewind", "count": len(self.text) - len(before[0])})
+        self.text, self.parts = before[0], copy.deepcopy(before[1])
 
     def say(self, line: str, **values) -> None:
         space = "\n\n" if self.text else ""
@@ -633,6 +639,7 @@ async def answer(turn: Turn, body: "Message") -> None:
     turn.hindi = body.reply == "hi" if body.reply else turn.voice_hindi
     cart = await run_in_threadpool(orders.view_cart, turn.caller)
     turn.lines = len(cart["items"])
+    turn.names = [i["name"].split(" (")[0].lower() for i in cart["items"]]
     turn.avoid = turn.last.get("avoid") or []  # a friend's allergy lasts until the order is placed
 
     # A yes right after a question answers that question, not an older card still on the screen.
@@ -800,8 +807,7 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
         real, held, invented = known_prices(messages), "", False
         async for event in llm.stream(messages, tools):
             if event["type"] == "rewind":
-                turn.emit({"type": "rewind", "count": len(turn.text) - len(before[0])})
-                turn.text, turn.parts = before[0], copy.deepcopy(before[1])
+                turn.take_back(before)
                 held, invented = "", False
             if event["type"] == "text" and live and not corrected and not invented:
                 # A sentence is shown once it is complete and its prices are known to be real.
@@ -820,9 +826,12 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
         turn.usage.append({k: event[k] for k in ("provider", "model", "usage")})
         if event["text"] and not live and not corrected:
             turn.write(only_facts(event["text"], real))
-        if not (event["tool_calls"] or turn.changed or corrected) and CLAIM.search(event["text"]):
-            # Models sometimes say "Added" without calling the tool, and the cart stays empty.
+        if not (event["tool_calls"] or turn.changed or corrected) and false_claim(
+            turn, event["text"]
+        ):
+            # Models sometimes say "Added" without calling the tool, and the cart stays the same.
             corrected = True
+            turn.take_back(before)
             messages.append({"role": "assistant", "content": said})
             messages.append({"role": "user", "content": "The cart did not change: call the tool."})
             continue
@@ -909,9 +918,28 @@ def known_prices(messages: list[dict]) -> set[int]:
 CLAIM = re.compile(
     r"(?:^|[.!\n]\s*|\bI(?:'ve| have)?(?: just)? )"
     r"(?:added|picked and added|switched|swapped|replaced)\b"
-    r"|\badd kar (?:di|diya|dee)\b|\bin(?:to)? your cart now\b",
+    r"|\b(?:add|swap|switch|change|replace|badal) kar (?:di|diya|diye|dee)\b|\bin(?:to)? your cart now\b",
     re.IGNORECASE,
 )
+# The same in Genie's own words: "Grabbed the dal", "Dal Makhani utha li". Also fine about a dish that
+# is already there: "I picked the dosa because it's quick".
+TOOK = re.compile(
+    r"(?:^|[.!\n]\s*|\bI(?:'ve|’ve| have)?(?: just)? )(?:done, )?"
+    r"(?:took|grabbed|picked|got|went with|made it|changed)\b"
+    r"|\b(?:utha|le|daal|dal|badal|rakh|chun|kar) (?:li|liya|liye|di|diya|diye|dee)\b",
+    re.IGNORECASE,
+)
+
+
+def false_claim(turn: Turn, text: str) -> bool:
+    """Says the cart changed, in a turn where it didn't."""
+    if CLAIM.search(text):
+        return True
+    about_the_past = "?" in turn.message or re.search(
+        r"\b(?:why|kyun|kyu|kyon)\b", turn.message.lower()
+    )
+    known = any(name in text.lower() for name in turn.names)
+    return bool(TOOK.search(text)) and not (about_the_past or known)
 
 
 # Some models now and then say their plan first: "We need proper response.Added your dosa."
