@@ -457,3 +457,9 @@ def test_a_worse_rating_is_never_a_reason_to_pay_more(rating, eta, wanted):
 )
 def test_asking_to_see_is_not_asking_to_add(text, wanted):
     assert genie.only_show(text) is wanted
+
+
+def test_genie_never_asks_two_questions_at_once():
+    for lines in genie.SAY.values():
+        for line in lines:
+            assert line.count("?") <= 1, line

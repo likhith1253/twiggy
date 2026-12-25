@@ -100,8 +100,8 @@ SAY = {  # every line that code says itself, in English and Hinglish
         "Cart toh abhi khaali hai. Kya add karun?",
     ),
     "ask_mood": (
-        "Sure! What do you feel like, something spicy, something light? Any budget?",
-        "Haan bilkul! Kya mann hai, kuch teekha ya halka? Budget kitna rakhein?",
+        "Sure! What do you feel like, something spicy or something light, and around what price?",
+        "Haan bilkul! Kya mann hai, kuch teekha ya halka, aur budget kitna rakhein?",
     ),
     "ask_order": (
         (
