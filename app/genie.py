@@ -190,6 +190,7 @@ def told(note: str, hindi: bool) -> str:
 
 def human(text: str, hindi: bool) -> str:
     """Signs and short forms that nobody says out loud."""
+    text = re.sub(r" ?\([^()\n]*\d[^()\n]*\)", "", text)  # "spicy (4/5)"
     more, less = ("kam se kam", "zyada se zyada") if hindi else ("at least", "at most")
     for sign, words in (
         (r"≥|>=", more),

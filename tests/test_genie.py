@@ -398,6 +398,11 @@ def test_replies_have_no_signs_nobody_says():
     assert genie.human("Budget ≤ ₹300 — theek hai", True) == "Budget zyada se zyada ₹300, theek hai"
 
 
+def test_scores_in_brackets_are_dropped_but_words_stay():
+    text = "Pav Bhaji (Large) is spicy (4/5) and has milk (dairy)."
+    assert genie.human(text, False) == "Pav Bhaji (Large) is spicy and has milk (dairy)."
+
+
 def test_names_are_said_the_way_people_say_them():
     assert genie.spoken_name("Royal Darbar 61") == "Royal Darbar"
     assert genie.spoken_name("Pav Bhaji (Large)") == "large Pav Bhaji"
