@@ -17,7 +17,8 @@ LIMITS = [
     ("POST", r"/api/signup", 20, 60),
     ("GET", r"/api/auth/google(/callback)?", 60, 60),
     ("POST", r"/api/eval/token", 120, 60),
-    ("POST", r"/api/chat", 30, 60),  # each one uses our AI quota
+    ("POST", r"/api/(chat|listen|speak)", 30, 60),  # each one uses our AI quota
+    ("POST", r"/api/chat/language", 10, 60),
     ("POST", r"/api/orders/[^/]+/pay", 30, 60),
     ("POST", r"/api/test-bank/[^/]+", 30, 60),
     ("POST", r"/oauth/register", 20, 60),

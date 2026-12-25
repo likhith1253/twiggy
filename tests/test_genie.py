@@ -380,3 +380,9 @@ def test_only_known_prices():
 def test_limits_in_hindi_script():
     assert genie.limits("300 के अंदर कुछ तीखा") == {"max_price": 300, "min_spice": 3}
     assert genie.limits("कम तीखा डोसा") == {}
+
+
+def test_a_model_thinking_aloud_is_not_shown():
+    text = "Mas Mas\nWe need proper response.Masala Dosa add ho gaya. Lagbhag 19 min."
+    assert genie.only_facts(text, set()) == "Masala Dosa add ho gaya. Lagbhag 19 min."
+    assert genie.only_facts("We need your address first.", set()) == "We need your address first."

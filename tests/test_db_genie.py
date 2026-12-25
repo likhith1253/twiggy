@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import threading
 import time
 import uuid
@@ -12,7 +13,7 @@ import uvicorn
 from fastapi import FastAPI
 from starlette.routing import Route
 
-from app import api, genie, llm, main, mcp_server, orders
+from app import api, genie, llm, main, mcp_server, orders, voice
 from app.db import Rule, tx
 
 DOSA = "D0001"  # R001, Bengaluru, ₹343, veg, no allergens
@@ -23,6 +24,7 @@ def server(database):
     app = FastAPI(lifespan=lambda _: mcp_server.mcp.run())
     app.include_router(api.router)
     app.include_router(genie.router)
+    app.include_router(voice.router)
     app.router.routes.append(Route("/mcp", mcp_server.mcp))
     app.add_exception_handler(Rule, main.refuse)
     config = uvicorn.Config(app, port=0, log_level="warning")
@@ -80,7 +82,9 @@ def model(monkeypatch):
         steps = list(steps)
 
         async def stream(messages, tools=None):
-            seen.append((json.loads(json.dumps(messages)), [t["function"]["name"] for t in tools]))
+            seen.append(
+                (json.loads(json.dumps(messages)), [t["function"]["name"] for t in tools or []])
+            )
             step = steps.pop(0) if len(steps) > 1 else steps[0]
             if isinstance(step, Exception):
                 raise step
@@ -528,3 +532,128 @@ def test_made_up_dish_is_never_shown(user, model):
     assert "₹7" not in str(seen[-1][0])
     start = next(e for e in me.events if e["type"] == "tool_start")
     assert "cuisine" not in start["args"]
+
+
+# ---------- voice and the two reply languages ----------
+
+
+def test_a_no_really_closes_the_order(user, model):
+    """ "theek hai" after "nahi" used to order the card that was just declined."""
+    model(add(), "Added it.")
+    u = user()
+    shown = u.say("masala dosa")["preview"]["preview"]["confirmation_id"]
+    u.say("nahi", confirmation_id=shown)
+    u.say("theek hai", confirmation_id=shown)
+    assert u.get("orders") == []
+
+
+@pytest.mark.parametrize(
+    "words, sure, orders_placed",
+    [
+        ("हाँ, ऑर्डर कर दो।", True, 1),
+        ("Yes, place the order.", True, 1),
+        ("हाँ।", True, 1),
+        ("हाँ, ओडर कर दो।", True, 1),  # how Whisper wrote a real recording
+        ("Haan, order kar do.", False, 0),  # not every word was clear
+        ("theek hai", True, 0),  # may be meant for someone else in the room
+        ("Okay.", True, 0),
+        ("जी", True, 0),
+        ("हाँ लेकिन दो कर दो", True, 0),
+    ],
+)
+def test_only_a_clear_spoken_yes_orders(user, model, words, sure, orders_placed):
+    model(add(), "Added it.")
+    u = user()
+    shown = u.say("masala dosa")["preview"]["preview"]["confirmation_id"]
+    u.say(words, spoken=True, sure=sure, confirmation_id=shown)
+    assert len(u.get("orders")) == orders_placed
+
+
+def test_an_unclear_yes_shows_the_same_bill_again(user, model):
+    model(add(), "Added it.")
+    u = user()
+    shown = u.say("masala dosa")["preview"]["preview"]["confirmation_id"]
+    events = u.say("theek hai", spoken=True, sure=True, confirmation_id=shown)
+    assert events["preview"]["preview"]["confirmation_id"] == shown
+    assert "order kar do" in u.text
+    u.say("haan, order kar do", spoken=True, sure=True, confirmation_id=shown)
+    assert len(u.get("orders")) == 1
+
+
+def test_a_spoken_yes_needs_the_card_on_this_screen(user, model):
+    model(add(), "Added it.")
+    u = user()
+    u.say("masala dosa")
+    u.say("yes, place the order", spoken=True, sure=True)
+    assert u.get("orders") == []
+
+
+def test_two_spoken_yeses_for_a_large_order(user, model):
+    model(add(7), "Added.")
+    u = user()
+    shown = u.say("7 masala dosa")["preview"]["preview"]["confirmation_id"]
+    second = u.say("yes", spoken=True, sure=True, confirmation_id=shown)["preview"]["preview"]
+    unclear = u.say("okay", spoken=True, sure=True, confirmation_id=second["confirmation_id"])
+    assert unclear["preview"]["preview"]["confirmation_id"] == second["confirmation_id"]
+    assert u.get("orders") == []
+    u.say("yes", spoken=True, sure=True, confirmation_id=second["confirmation_id"])
+    assert len(u.get("orders")) == 1
+
+
+def test_the_switch_decides_the_text_and_the_speech_decides_the_voice(user, model):
+    seen = model(add(), "Added it.")
+    u = user()
+    done = u.say("मसाला डोसा चाहिए", reply="en", spoken=True, sure=True)["done"]
+    assert "Reply in English only" in seen[0][0][0]["content"]
+    assert "Shall I place this order?" in u.text and "Order kar doon?" in done["aloud"]
+    done = u.say("make it two please", reply="hi", spoken=True, sure=True)["done"]
+    assert "WhatsApp" in seen[-1][0][0]["content"]
+    assert u.get("chat")["messages"][0]["text"] == "masala dosa chahiye"
+
+
+def test_an_english_sentence_after_hindi_gets_english(user, model):
+    model(add(), "Added it.")
+    u = user()
+    u.say("मसाला डोसा चाहिए", spoken=True, sure=True)
+    model(add(), "Added one more.")
+    done = u.say("can you make it two please", spoken=True, sure=True)["done"]
+    assert not done["hindi"] and "Shall I place this order?" in done["aloud"]
+
+
+def test_hindi_letters_from_the_model_are_shown_in_english_letters(user, model):
+    model("यह तीखा है।")
+    u = user()
+    u.say("मसाला डोसा कैसा है")
+    assert not re.search(r"[\u0900-\u097f]", u.text) and "teekha" in u.text
+
+
+def test_old_replies_change_language_and_numbers_never_do(user, model):
+    model("The dosa takes 20 minutes.", json.dumps(["Dosa mein 25 minute lagenge."]))
+    u = user()
+    u.say("how long does a masala dosa take here")
+    switch = lambda to: u.http.post("/api/chat/language", json={"reply": to}).json()[-1]["text"]
+    assert switch("hi") == "The dosa takes 20 minutes."
+    model(json.dumps(["Dosa mein 20 minute lagenge."]))
+    assert switch("hi") == "Dosa mein 20 minute lagenge."
+    assert u.get("chat?reply=hi")["messages"][1]["text"] == "Dosa mein 20 minute lagenge."
+    assert switch("en") == "The dosa takes 20 minutes."
+
+
+def test_only_the_last_reply_is_read_and_only_to_its_owner(user, model, monkeypatch):
+    read = []
+
+    async def sound(text):
+        read.append(text)
+        yield b"ab"
+        yield b"cd"
+
+    monkeypatch.setattr(voice, "sound", sound)
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    model(add(), "Added it.")
+    u, other = user(), user()
+    old = u.say("something")["done"]["id"]
+    new = u.say("masala dosa")["done"]["id"]
+    speak = lambda who, reply: who.http.post("/api/speak", json={"reply": reply})
+    assert speak(u, new).content == b"abcd"
+    assert "343 rupees" in read[0] and "₹" not in read[0]
+    assert speak(u, old).status_code == 404 and speak(other, new).status_code == 404

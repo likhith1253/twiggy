@@ -16,7 +16,7 @@ from psycopg import DataError, OperationalError
 from starlette.exceptions import HTTPException as AnyHTTPException
 from starlette.routing import Route
 
-from . import genie, google, groups, insights, mcp_server, oauth
+from . import genie, google, groups, insights, mcp_server, oauth, voice
 from .api import router
 from .db import Rule, tx
 from .limits import RateLimit
@@ -125,6 +125,7 @@ app.include_router(router)
 app.include_router(oauth.router)
 app.include_router(google.router)
 app.include_router(genie.router)
+app.include_router(voice.router)
 app.include_router(groups.router)
 app.include_router(insights.router)
 app.router.routes += oauth.routes
@@ -141,6 +142,9 @@ def refuse(request: Request, rule: Rule):
         "BAD_SIGNATURE": 401,
         "BANK_SILENT": 504,
         "CHAT_LIMIT": 429,
+        "VOICE_LIMIT": 429,
+        "NO_VOICE": 503,
+        "TOO_LONG": 413,
         "TRY_AGAIN": 503,
     }.get(rule.code, 409)
     return JSONResponse(

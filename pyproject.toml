@@ -10,6 +10,7 @@ dependencies = [
     "psycopg[binary,pool]>=3.3.10",
     "redis>=5",
     "uvicorn>=0.58.0",
+    "websockets>=15",
 ]
 
 [dependency-groups]

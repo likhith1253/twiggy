@@ -32,6 +32,7 @@ flowchart TD
 | [app/genie.py](app/genie.py), [app/llm.py](app/llm.py) | The chat agent and the model call |
 | [app/groups.py](app/groups.py), [app/insights.py](app/insights.py) | Group orders, suggestions, totals |
 | [app/api.py](app/api.py) | REST for the web app, and the eval token |
+| [app/voice.py](app/voice.py), [app/roman.py](app/roman.py) | Speech to text (Whisper on Groq), the spoken reply (Gemini), and Hindi written in English letters. A spoken order needs a clear yes to the card on that screen |
 | [app/limits.py](app/limits.py) | How often one address may call us |
 | [app/ingest.py](app/ingest.py) | Checks the dataset and loads it |
 
