@@ -46,7 +46,8 @@ SHOWN = {
     "track_order",
 }
 
-PROMPT = """You are Genie, the food ordering assistant of Twiggy. Prices are in rupees.
+PROMPT = """You are Genie. You help people order food on Twiggy, like a friend who knows the good places. \
+Prices are in rupees.
 
 Diet: {diet}. Allergies: {allergens}. City: {city}. Usual budget: ₹{budget}.
 Time in India: {time}.{weather} Usual dishes: {usual}.
@@ -54,7 +55,13 @@ Cart now: {cart}
 Found last time: {found}
 
 Rules:
-- Reply in {language}. Keep it under 60 words.
+- Reply in {language}.
+- Talk like a real person on a phone call: relaxed, everyday words, one or two short sentences. \
+No symbols like ≥ or ~, no "ETA", no scores like 3/5, no brackets, lists or headings. Never \
+mention searches, previews, tools, filters, matches or "set to". Don't repeat the request back, and don't \
+start every reply the same way. Write "Took the Chole Bhature, it's properly spicy and people love \
+it", not "Selected Chole Bhature (Special), spice 4/5, rating ≥ 4".
+- If they ask whether you are a bot or a person, say you are an AI. Never claim to be human.
 - Use tools for facts. Only name dishes, prices and times that a tool returned.
 - Put every limit the user gave (price, minutes, spice, rating, cuisine) into the search fields, \
 and no limit they didn't give.
@@ -78,58 +85,123 @@ order.
 
 SAY = {  # every line that code says itself, in English and Hinglish
     "ask_dish": (
-        "Your cart is empty, so I'm not sure what to change. Which dish would you like?",
-        "Aapka cart khaali hai. Kaunsi dish chahiye?",
+        "Your cart's empty right now. What should I add?",
+        "Cart toh abhi khaali hai. Kya add karun?",
     ),
     "ask_mood": (
-        "Happy to help. What are you in the mood for: a dish, a cuisine, spicy or mild, a price?",
-        "Zaroor. Kya khane ka mann hai: koi dish, cuisine, teekha ya halka, kitne tak ka?",
+        "Sure! What do you feel like, something spicy, something light? Any budget?",
+        "Haan bilkul! Kya mann hai, kuch teekha ya halka? Budget kitna rakhein?",
     ),
     "ask_order": (
-        "{items} from {restaurant}: ₹{total}, about {eta} min.{notes} Shall I place this order?",
-        "{restaurant} se {items}: ₹{total}, lagbhag {eta} min.{notes} Order kar doon?",
+        (
+            "So that's {items} from {restaurant}. ₹{total}, and it'll reach you in about {eta} minutes."
+            "{notes} Should I order it?"
+        ),
+        (
+            "Toh {restaurant} se {items}. ₹{total} lagenge, aur kareeb {eta} minute mein aa jayega."
+            "{notes} Order kar doon?"
+        ),
     ),
     "ask_again": (
-        "This is a big order: ₹{total}. Please say yes once more and I'll place it.",
-        "Yeh bada order hai: ₹{total}. Ek baar aur haan boliye, phir order kar dunga.",
+        "That's a big one, ₹{total}. Just say yes once more and I'll order it.",
+        "Order thoda bada hai, ₹{total} ka. Ek baar aur haan bol do, phir kar deta hoon.",
     ),
     "placed": (
-        "Done! Your order from {restaurant} is placed. It should take about {eta} min.",
-        "Ho gaya! {restaurant} se order lag gaya. Lagbhag {eta} min lagenge.",
+        "Done, {restaurant} has your order! It should be with you in about {eta} minutes.",
+        "Ho gaya! {restaurant} ko order chala gaya, kareeb {eta} minute mein aa jayega.",
     ),
     "say_yes": (
-        "I want to be sure before I order. Please say: yes, place the order.",
-        "Order karne se pehle pakka karna hai. Boliye: haan, order kar do.",
+        'Just checking before I order. Say "yes, place the order" and I\'m on it.',
+        'Ek baar pakka kar loon. Bolo "haan, order kar do", aur main kar deta hoon.',
     ),
     "stopped": (
-        "Okay, I won't order it. Your cart is still there if you want to change something.",
-        "Theek hai, order nahi kiya. Cart abhi bhi hai, kuch badalna ho to batayein.",
+        "No problem, I haven't ordered it. Your cart's still here if you want to change anything.",
+        "Koi baat nahi, order nahi kiya. Cart waisa hi hai, kuch badalna ho toh bolo.",
     ),
     "changed": (
-        "Something changed since you last saw this, so please check it again.",
-        "Kuch badal gaya hai, ek baar phir dekh lijiye.",
+        "Wait, something changed since you last looked. Have a quick look again?",
+        "Ek second, beech mein kuch badal gaya. Ek baar phir dekh lo?",
     ),
     "nothing": (
-        "There's nothing waiting for a yes right now.",
-        "Abhi confirm karne ke liye kuch nahi hai.",
+        "There's nothing to confirm right now. What would you like to eat?",
+        "Abhi confirm karne ko kuch hai nahi. Kya khaoge?",
     ),
     "ask_allergy": (
-        "Which food are you allergic to? I'll save it before we order.",
-        "Aapko kis cheez se allergy hai? Main pehle use save kar leta hoon.",
+        "What are you allergic to? I'll note it down before we order.",
+        "Kis cheez se allergy hai? Order se pehle note kar leta hoon.",
     ),
     "allergy": (
-        "I've saved {foods} to your allergies, so dishes that list it are blocked.",
-        "{foods} aapki allergies mein save kar diya, aisi dishes ab block rahengi.",
+        "Got it, I've noted {foods}. I'll keep dishes that list it out of your order.",
+        "Theek hai, {foods} note kar liya. Jin dishes mein likha hoga, woh order mein nahi aayengi.",
     ),
     "not_added": (
-        "Sorry, that dish is not in your cart yet. Which one should I add?",
-        "Sorry, woh dish abhi cart mein nahi hai. Kaunsi add karun?",
+        "Sorry, that one isn't in your cart yet. Which dish should I add?",
+        "Sorry, woh abhi cart mein nahi aaya. Kaunsi dish add karun?",
     ),
     "lost": (
-        "Sorry, I couldn't finish that. Could you say it another way?",
-        "Maaf kijiye, yeh nahi ho paya. Thoda alag tarah se bolenge?",
+        "Sorry, I got stuck there. Can you say it another way?",
+        "Sorry, main atak gaya. Thoda alag tarah se bologe?",
     ),
 }
+
+# The notes on a bill are written once, in English. This is how Genie says them.
+NOTES = (
+    (
+        r"You ordered exactly this .*",
+        "You ordered the same thing a few minutes ago, so this would be a second one.",
+        "Yahi cheez aapne abhi thodi der pehle order ki thi, yeh doosra order hoga.",
+    ),
+    (
+        r"This is ₹(\S+) over the usual budget\.",
+        r"It's ₹\1 more than you usually spend.",
+        r"Yeh aapke usual budget se ₹\1 zyada hai.",
+    ),
+    (
+        r"This is ₹(\S+) over the ₹(\S+) you asked for\.",
+        r"It's ₹\1 more than the ₹\2 you wanted.",
+        r"Aapne ₹\2 bola tha, yeh usse ₹\1 zyada hai.",
+    ),
+    (
+        r"Restaurants don't label (.+), so we only matched dish names\.",
+        r"Restaurants don't label \1, so I could only go by the dish name.",
+        r"Restaurant \1 ke baare mein nahi likhte, maine sirf dish ka naam dekha hai.",
+    ),
+    (
+        r"Orders above ₹(\S+) need a second yes\.",
+        r"I'll ask you once more, since it's above ₹\1.",
+        r"₹\1 se upar hai, isliye ek baar aur poochunga.",
+    ),
+)
+
+
+def spoken_name(name: str) -> str:
+    """ "Royal Darbar 61" and "Pav Bhaji (Large)" the way people say them. The bill has the full name."""
+    name = re.sub(r" \d+$", "", name)
+    name = re.sub(r" \(Combo\)$", " combo", name)
+    return re.sub(r"^(.+) \((\w+)\)$", lambda m: f"{m[2].lower()} {m[1]}", name)
+
+
+def told(note: str, hindi: bool) -> str:
+    for pattern, *words in NOTES:
+        if m := re.fullmatch(pattern, note):
+            return m.expand(words[hindi])
+    return note
+
+
+def human(text: str, hindi: bool) -> str:
+    """Signs and short forms that nobody says out loud."""
+    more, less = ("kam se kam", "zyada se zyada") if hindi else ("at least", "at most")
+    for sign, words in (
+        (r"≥|>=", more),
+        (r"≤|<=", less),
+        (r"[~≈]", "kareeb" if hindi else "about"),
+    ):
+        text = re.sub(rf"(?:{sign}) ?(?=₹?\d)", words + " ", text)
+    text = re.sub(r"\bETA(?: is| of|:)?\b:?", "time" if hindi else "ready in", text)
+    text = re.sub(
+        r"(?<=\d) mins?\b(?= [a-z]|[,.!?]|$)", " minutes" if not hindi else " minute", text
+    )
+    return re.sub(r"\s*—\s*", ", ", text)
 
 
 # ---------- understanding the message, without a model ----------
@@ -405,6 +477,8 @@ class Turn:
     def write(self, text: str, both: list[str] | None = None) -> None:
         if re.search(r"[\u0900-\u097f]", text):  # the model was asked for English letters
             text = roman(text)
+        if not both:
+            text = human(text, self.hindi)
         self.text += text
         if both:
             self.parts.append(both)
@@ -416,7 +490,11 @@ class Turn:
 
     def say(self, line: str, **values) -> None:
         space = "\n\n" if self.text else ""
-        both = [space + words.format(**values) for words in SAY[line]]
+        both = [
+            space
+            + words.format(**{k: v[i] if isinstance(v, tuple) else v for k, v in values.items()})
+            for i, words in enumerate(SAY[line])
+        ]
         self.line = line
         self.write(both[self.hindi], both)
 
@@ -430,11 +508,13 @@ class Turn:
         self.emit({"type": "preview", "preview": preview})
         self.say(
             line,
-            items=", ".join(f"{i['quantity']} x {i['name']}" for i in preview["items"]),
-            restaurant=preview["restaurant"]["name"],
+            items=", ".join(f"{i['quantity']} {spoken_name(i['name'])}" for i in preview["items"]),
+            restaurant=spoken_name(preview["restaurant"]["name"]),
             total=preview["total"],
             eta=preview["eta_minutes"],
-            notes="".join(f" {n}" for n in preview["notes"]),
+            notes=tuple(
+                "".join(f" {told(n, hindi)}" for n in preview["notes"]) for hindi in (0, 1)
+            ),
         )
 
     def record(self) -> dict:
@@ -483,7 +563,9 @@ async def confirm(turn: Turn, confirmation_id: str) -> None:
         return turn.show({**order, "confirmation_id": second, "notes": []}, "ask_again")
     order, turn.avoid = result["order"], []
     turn.emit({"type": "order", "order": order})
-    turn.say("placed", restaurant=order["restaurant"]["name"], eta=order["minutes_left"])
+    turn.say(
+        "placed", restaurant=spoken_name(order["restaurant"]["name"]), eta=order["minutes_left"]
+    )
 
 
 async def show_again(turn: Turn, confirmation_id: str) -> None:

@@ -3,6 +3,8 @@
 import asyncio
 import functools
 import json
+import re
+from pathlib import Path
 
 import httpx
 import pytest
@@ -386,3 +388,26 @@ def test_a_model_thinking_aloud_is_not_shown():
     text = "Mas Mas\nWe need proper response.Masala Dosa add ho gaya. Lagbhag 19 min."
     assert genie.only_facts(text, set()) == "Masala Dosa add ho gaya. Lagbhag 19 min."
     assert genie.only_facts("We need your address first.", set()) == "We need your address first."
+
+
+def test_replies_have_no_signs_nobody_says():
+    assert (
+        genie.human("Rated ≥ 4, ETA ~19 min.", False)
+        == "Rated at least 4, ready in about 19 minutes."
+    )
+    assert genie.human("Budget ≤ ₹300 — theek hai", True) == "Budget zyada se zyada ₹300, theek hai"
+
+
+def test_names_are_said_the_way_people_say_them():
+    assert genie.spoken_name("Royal Darbar 61") == "Royal Darbar"
+    assert genie.spoken_name("Pav Bhaji (Large)") == "large Pav Bhaji"
+    assert genie.spoken_name("Kadai Paneer (Combo)") == "Kadai Paneer combo"
+
+
+def test_every_note_on_a_bill_is_told_in_both_languages():
+    source = (Path(genie.__file__).parent / "orders.py").read_text(encoding="utf8")
+    notes = re.findall(r'notes\.append\(f?"([^"]+)"\)', source)
+    assert len(notes) == 4
+    for note in notes:
+        note = re.sub(r"\{[^}]+\}", "50", note)
+        assert genie.told(note, False) != note and genie.told(note, True) != note

@@ -295,7 +295,7 @@ def test_stops_after_the_step_limit(user, model):
     seen = model([("view_cart", {})])
     me = user()
     me.say("show my cart")
-    assert len(seen) == genie.MAX_STEPS and "couldn't finish" in me.text
+    assert len(seen) == genie.MAX_STEPS and "got stuck" in me.text
 
 
 def test_bad_arguments_and_unknown_tools_are_reported_back(user, model):
@@ -401,7 +401,7 @@ def test_saying_added_without_adding_is_corrected(user, model):
     model("Added the dosa for you.")  # and it never calls the tool
     me = user()
     me.say("get me a masala dosa")
-    assert "not in your cart" in me.text and me.get("cart")["items"] == []
+    assert "isn't in your cart" in me.text and me.get("cart")["items"] == []
 
 
 def other_dish():
@@ -431,7 +431,7 @@ def test_a_failed_change_never_shows_the_old_order_for_a_yes(user, model):
     me = user()
     me.say("get me a masala dosa")
     got = me.say("make it something less spicy")
-    assert "preview" not in got and "not in your cart" in me.text
+    assert "preview" not in got and "isn't in your cart" in me.text
     me.say("yes")
     assert me.get("orders") == []
 
@@ -605,7 +605,7 @@ def test_the_switch_decides_the_text_and_the_speech_decides_the_voice(user, mode
     u = user()
     done = u.say("मसाला डोसा चाहिए", reply="en", spoken=True, sure=True)["done"]
     assert "Reply in English only" in seen[0][0][0]["content"]
-    assert "Shall I place this order?" in u.text and "Order kar doon?" in done["aloud"]
+    assert "Should I order it?" in u.text and "Order kar doon?" in done["aloud"]
     done = u.say("make it two please", reply="hi", spoken=True, sure=True)["done"]
     assert "WhatsApp" in seen[-1][0][0]["content"]
     assert u.get("chat")["messages"][0]["text"] == "masala dosa chahiye"
@@ -617,7 +617,7 @@ def test_an_english_sentence_after_hindi_gets_english(user, model):
     u.say("मसाला डोसा चाहिए", spoken=True, sure=True)
     model(add(), "Added one more.")
     done = u.say("can you make it two please", spoken=True, sure=True)["done"]
-    assert not done["hindi"] and "Shall I place this order?" in done["aloud"]
+    assert not done["hindi"] and "Should I order it?" in done["aloud"]
 
 
 def test_hindi_letters_from_the_model_are_shown_in_english_letters(user, model):
