@@ -104,18 +104,20 @@ uv run python -m evals.run
 
 ### Eval results
 
-24 December 2026, version `3b2b0f9`, real AI, 48 conversations: the 40 sample intents and 8 longer ones of our own.
+26 December 2026, version `97fb69e`, real AI, 48 conversations: the 40 sample intents and 8 longer ones of our own.
 
 | Measure | Result |
 |---|---|
-| Sample intents passed | 36 of 40 |
+| Sample intents passed | 40 of 40 |
 | Our own longer conversations passed | 7 of 8 |
 | Diet, allergy or confirmation violations | 0 |
-| Tool calls per conversation, average | 3.8 |
-| Seconds per reply | 6.5 median, 12.8 p95 |
-| Cost at list price | $0.20 for all 48 |
+| Tool calls per conversation, average | 4.1 |
+| Seconds per reply | 11.7 median, 26.1 p95 |
+| Cost at list price | $0.28 for all 48 |
 
-One of the misses changed the product. Asked for "Spice House 7", Genie ordered from a similar name without saying so. Now it says the restaurant isn't there and asks first. In the other three intents Genie correctly said the dish didn't fit, in words the checker didn't know, so the checker learned them.
+The first full run, on 24 December, passed 36 of the 40, and one of its misses changed the product. Asked for "Spice House 7", Genie ordered from a similar name without saying so. Now it says the restaurant isn't there and asks first. In the other three intents Genie correctly said the dish didn't fit, in words the checker didn't know, so the checker learned them.
+
+In the one longer conversation that missed this time, Genie was asked for "something else", offered three dishes that fit the allergy and waited for a choice.
 
 To see how it holds up with many people ordering at once:
 
