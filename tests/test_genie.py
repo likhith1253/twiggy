@@ -440,3 +440,20 @@ def test_a_worse_rating_is_never_a_reason_to_pay_more(rating, eta, wanted):
     said = genie.comparison(dish, {**dish, "price": 186, "rating": rating, "eta": eta})
     assert wanted in said["verdict"][0] and said["spicier"] == ("", "")
     assert all(words.format(**said) for words in genie.SAY["compare"])
+
+
+@pytest.mark.parametrize(
+    "text, wanted",
+    [
+        ("Kuch meetha dikhao, ₹250 ke andar", True),
+        ("कुछ मीठा दिखाओ", True),
+        ("show me paneer dishes", True),
+        ("show me a dosa and add it", False),
+        ("biryani dikhao aur order kar do", False),
+        ("masala dosa chahiye", False),
+        ("dal makhani dikhao", True),
+        ("show me something else", False),
+    ],
+)
+def test_asking_to_see_is_not_asking_to_add(text, wanted):
+    assert genie.only_show(text) is wanted

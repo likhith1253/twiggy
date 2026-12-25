@@ -78,6 +78,8 @@ nearest one with its real price.
 is a downside, never a feature, so if the cheaper one also has the better rating and comes sooner, \
 say there's no good reason to pay more. Mention spice only if it is 3 or more, or if one is clearly \
 hotter. Menus don't tell portion size or taste, so say you can't see that instead of guessing.
+- When they say "show me" or "dikhao", search, name your two or three favourites and ask which one \
+they want.
 - After adding, say in one short sentence what you picked and why. Leave out price and time, \
 because the app shows both right after you.
 - To swap a dish, find the new one first, then set the old one to 0 and add the new one.
@@ -300,6 +302,18 @@ def is_no(text: str) -> bool:
 
 def is_hindi(text: str) -> bool:
     return bool(re.search(r"[\u0900-\u097f]", text) or HINDI & set(plain(text).split()))
+
+
+def only_show(text: str) -> bool:
+    """ "Kuch meetha dikhao" asks to see dishes. "Show me a dosa and add it" asks for more, and "show me
+    something else" asks for a swap."""
+    text = roman(text).lower()
+    show = r"\b(?:show|dikha|dikhao|dikhao na|dikhana|dikhaiye|dikhaye|dikha do|dekhna)\b"
+    act = (
+        r"\b(?:add|order|buy|book|swap|switch|replace|instead|daal|dal do|mangwa\w*|manga\w*|le lo"
+    )
+    act += r"|something else|another|kuch aur|doosr[aie]|dusr[aie])\b"  # these change the pick
+    return bool(re.search(show, text)) and not re.search(act, text)
 
 
 def question(text: str, cart_is_empty: bool) -> str | None:
@@ -776,7 +790,7 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
             },
         }
         for t in (await client.list_tools()).tools
-        if t.name in SHOWN
+        if t.name in SHOWN and not (t.name == "add_to_cart" and only_show(turn.message))
     ]
     corrected = repriced = False
     for _ in range(MAX_STEPS):
@@ -907,7 +921,7 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
         args = {k: v for k, v in args.items() if v is not None}
     except (ValueError, AttributeError):
         return "BAD_INPUT: The arguments were not a JSON object. Try again."
-    if name not in SHOWN:
+    if name not in SHOWN or (name == "add_to_cart" and only_show(turn.message)):
         return f"UNKNOWN_TOOL: There is no {name[:40]} tool."
     if name == "search_restaurants":
         for key, value in turn.limits.items():

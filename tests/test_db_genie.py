@@ -712,3 +712,11 @@ def test_other_questions_still_go_to_the_model(user, model):
     u.say("which is better for 2 people, 300 or 400 budget")
     u.say("difference between the fruit custard of 188 and 186")
     assert len(seen) == 2
+
+
+def test_dikhao_shows_and_adds_nothing(user, model):
+    seen = model([("search_restaurants", {})], add(), "Rasmalai is lovely. Which one do you want?")
+    u = user()
+    events = u.say("kuch meetha dikhao")
+    assert events["tool_end"]["dishes"] and u.get("cart")["items"] == []
+    assert "add_to_cart" not in seen[0][1] and "preview" not in events
