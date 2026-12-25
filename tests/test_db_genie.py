@@ -684,3 +684,31 @@ def test_a_reply_that_breaks_off_is_said_again_once(user, monkeypatch):
     u = user()
     assert u.say("which fruit custard is better")["rewind"]["count"] == len("The first one.")
     assert u.get("chat")["messages"][-1]["text"] == "Take the cheaper one."
+
+
+@pytest.mark.parametrize(
+    "message, wanted",
+    [
+        (
+            (
+                "There are two fruit custards. One is priced at Rs.148 and the other one is priced at"
+                " Rs.186. What is the difference between them?"
+            ),
+            "I'd take the cheaper one, there's no good reason to pay more.",
+        ),
+        ("148 aur 186 wale fruit custard mein kya farak hai?", "Main toh sasta wala loonga"),
+    ],
+)
+def test_two_prices_are_compared_from_the_menu_without_a_model(user, model, message, wanted):
+    seen = model("The dearer one has extra toppings.")
+    u = user()
+    u.say(message)
+    assert wanted in u.text and "4.4" in u.text and "3.9" in u.text and not seen
+
+
+def test_other_questions_still_go_to_the_model(user, model):
+    seen = model("Let me see.")
+    u = user()
+    u.say("which is better for 2 people, 300 or 400 budget")
+    u.say("difference between the fruit custard of 188 and 186")
+    assert len(seen) == 2

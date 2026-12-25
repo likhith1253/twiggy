@@ -418,3 +418,25 @@ def test_every_note_on_a_bill_is_told_in_both_languages():
     for note in notes:
         note = re.sub(r"\{[^}]+\}", "50", note)
         assert genie.told(note, False) != note and genie.told(note, True) != note
+
+
+@pytest.mark.parametrize(
+    "rating, eta, wanted",
+    [
+        (3.9, 46, "no good reason to pay more"),
+        (4.4, 36, "no good reason to pay more"),
+        (3.9, 20, "unless you're in a hurry"),
+        (4.8, 46, "People like the ₹186 one more"),
+    ],
+)
+def test_a_worse_rating_is_never_a_reason_to_pay_more(rating, eta, wanted):
+    dish = {
+        "price": 148,
+        "rating": 4.4,
+        "eta": 36,
+        "spice_level": 0,
+        "restaurant": "Green Cafe 103",
+    }
+    said = genie.comparison(dish, {**dish, "price": 186, "rating": rating, "eta": eta})
+    assert wanted in said["verdict"][0] and said["spicier"] == ("", "")
+    assert all(words.format(**said) for words in genie.SAY["compare"])

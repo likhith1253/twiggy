@@ -23,7 +23,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from . import accounts, llm, orders
 from .accounts import Caller
 from .api import Session
-from .catalog import CUISINES, catalogue, wants_sweet
+from .catalog import CUISINES, catalogue, eta, wants_sweet, words
 from .db import Rule, digest, log, tx
 from .insights import usual, weather_now
 from .mcp_server import storable
@@ -147,6 +147,18 @@ SAY = {  # every line that code says itself, in English and Hinglish
         "Sorry, that one isn't in your cart yet. Which dish should I add?",
         "Sorry, woh abhi cart mein nahi aaya. Kaunsi dish add karun?",
     ),
+    "compare": (
+        (
+            "The ₹{a} one is from {shop_a}, rated {rating_a}, about {eta_a} minutes. The ₹{b} one is from"
+            " {shop_b}, rated {rating_b}, about {eta_b} minutes.{spicier} {verdict} The menu doesn't say"
+            " how big they are or what's different inside."
+        ),
+        (
+            "₹{a} wala {shop_a} ka hai, rating {rating_a}, kareeb {eta_a} minute. ₹{b} wala {shop_b} ka"
+            " hai, rating {rating_b}, kareeb {eta_b} minute.{spicier} {verdict} Size ya andar kya alag"
+            " hai, yeh menu mein nahi likha."
+        ),
+    ),
     "lost": (
         "Sorry, I got stuck there. Can you say it another way?",
         "Sorry, main atak gaya. Thoda alag tarah se bologe?",
@@ -191,9 +203,9 @@ def spoken_name(name: str) -> str:
 
 
 def told(note: str, hindi: bool) -> str:
-    for pattern, *words in NOTES:
+    for pattern, *said in NOTES:
         if m := re.fullmatch(pattern, note):
-            return m.expand(words[hindi])
+            return m.expand(said[hindi])
     return note
 
 
@@ -202,12 +214,12 @@ def human(text: str, hindi: bool) -> str:
     text = re.sub(r" ?\([^()\n]*\d[^()\n]*\)", "", text)  # "spicy (4/5)"
     text = re.sub(r",? ?\b(?:spice|rated|rating) \d(?:\.\d)?/5", "", text)
     more, less = ("kam se kam", "zyada se zyada") if hindi else ("at least", "at most")
-    for sign, words in (
+    for sign, spelled in (
         (r"≥|>=", more),
         (r"≤|<=", less),
         (r"[~≈]", "kareeb" if hindi else "about"),
     ):
-        text = re.sub(rf"(?:{sign}) ?(?=₹?\d)", words + " ", text)
+        text = re.sub(rf"(?:{sign}) ?(?=₹?\d)", spelled + " ", text)
     text = re.sub(r"\bETA(?: is| of|:)?\b:?", "time" if hindi else "ready in", text)
     text = re.sub(
         r"(?<=\d) mins?\b(?= [a-z]|[,.!?]|$)", " minutes" if not hindi else " minute", text
@@ -642,7 +654,10 @@ async def answer(turn: Turn, body: "Message") -> None:
         turn.asked = True
         return turn.say(line)
 
-    await use_model(turn, cart, asked_before)
+    if pair := await run_in_threadpool(two_dishes, turn):
+        turn.say("compare", **comparison(*pair))
+    else:
+        await use_model(turn, cart, asked_before)
     cart = await run_in_threadpool(orders.view_cart, turn.caller)
     # A yes must have one meaning, so a preview is not shown next to another question.
     if turn.failed and not turn.changed and not turn.asked:
@@ -652,6 +667,85 @@ async def answer(turn: Turn, body: "Message") -> None:
     elif cart["items"] and (turn.changed or turn.checkout or (pending and not turn.asked)):
         turn.asked = False
         await ask_to_order(turn)
+
+
+COMPARE = re.compile(
+    r"\b(?:difference|different|differ|compare|comparison|better|vs|versus|farak|fark|farq|antar"
+    r"|behtar)\b|फर्क|फ़र्क|अंतर|बेहतर"
+)
+
+
+def two_dishes(turn: Turn) -> tuple[dict, dict] | None:
+    """The cheaper and the dearer dish, when they ask how two prices of one dish differ. Models made
+    up "extra toppings" here, so code answers from the menu. None leaves it to the model."""
+    text, user = turn.message.lower().replace(",", ""), turn.caller.user
+    amounts = sorted({int(n) for n in re.findall(r"\b\d{2,5}\b", text)})
+    if len(amounts) != 2 or not COMPARE.search(text):
+        return None
+    menu = catalogue()
+    named = set(words(text)) & set(words(re.sub(r"\(\w+\)", "", menu["names"]))) - {"veg"}
+    if not named:
+        return None
+    dishes = [
+        {**d, "eta": eta(d, user)}
+        for d in menu["cities"].get(user["city"], [])
+        if d["is_open"]
+        and d["price"] in amounts
+        and named <= set(words(d["name"]))
+        and not problems(d, user["diet"], [*user["allergens"], *turn.avoid])
+    ]
+    pairs = [(a, b) for a in dishes for b in dishes if a["price"] < b["price"]]
+    if not pairs:
+        return None
+    # Two dishes of one restaurant are the likelier question, then the best rated ones.
+    a, b = max(
+        pairs,
+        key=lambda p: (
+            p[0]["restaurant_id"] == p[1]["restaurant_id"],
+            p[0]["rating"] + p[1]["rating"],
+        ),
+    )
+    turn.found = "; ".join(
+        f"{d['id']} {d['name']}, ₹{d['price']}, {d['restaurant']}" for d in (a, b)
+    )
+    return a, b
+
+
+def comparison(a: dict, b: dict) -> dict:
+    """What to say about a cheaper dish and a dearer one. A worse rating is never a plus."""
+    extra = b["price"] - a["price"]
+    if b["rating"] > a["rating"]:
+        verdict = (
+            f"People like the ₹{b['price']} one more, so take that if ₹{extra} extra is fine.",
+            f"₹{b['price']} wala logon ko zyada pasand hai, ₹{extra} extra theek lage toh wahi lo.",
+        )
+    elif b["eta"] < a["eta"]:
+        verdict = (
+            "I'd take the cheaper one, unless you're in a hurry.",
+            "Jaldi nahi hai toh main sasta wala loonga.",
+        )
+    else:
+        verdict = (
+            "I'd take the cheaper one, there's no good reason to pay more.",
+            "Main toh sasta wala loonga, zyada paise dene ka koi fayda nahi.",
+        )
+    hot = max(a, b, key=lambda d: d["spice_level"])
+    clear = abs(a["spice_level"] - b["spice_level"]) >= 2
+    return {
+        "a": a["price"],
+        "shop_a": spoken_name(a["restaurant"]),
+        "b": b["price"],
+        "shop_b": spoken_name(b["restaurant"]),
+        "rating_a": a["rating"],
+        "eta_a": a["eta"],
+        "rating_b": b["rating"],
+        "eta_b": b["eta"],
+        "verdict": verdict,
+        "spicier": (
+            f" The ₹{hot['price']} one is spicier." if clear else "",
+            f" ₹{hot['price']} wala zyada teekha hai." if clear else "",
+        ),
+    }
 
 
 async def use_model(turn: Turn, cart: dict, asked_before: bool) -> None:
