@@ -77,7 +77,7 @@ export type Suggestions = {
   usual: Usual[];
   now: {
     reason: string;
-    weather: { temperature_c: number; raining: boolean } | null;
+    weather: { temperature_c: number; raining: boolean; source: string; link: string } | null;
     dishes: Pick[];
   };
 };

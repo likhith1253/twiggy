@@ -36,6 +36,8 @@ def sky(monkeypatch):
 
     def fake(*answer):
         def get(url, **kwargs):
+            if "met.no" in url:
+                raise httpx.ConnectError("the backup is down too")
             calls.append(kwargs["params"])
             if isinstance(answer[0], Exception):
                 raise answer[0]
@@ -114,6 +116,23 @@ def test_suggestions_follow_the_weather(make, sky, monkeypatch, answer, starts, 
             assert not problems(row, "veg", ["peanut"]) and row["spice_level"] in spice
             if row["cuisine"] not in now["reason"]:
                 assert "something" in now["reason"]
+
+
+def test_the_second_weather_service_answers_when_the_first_is_full(make, monkeypatch):
+    def get(url, **kwargs):
+        request = httpx.Request("GET", url)
+        if "open-meteo" in url:
+            return httpx.Response(429, request=request)
+        now = {
+            "instant": {"details": {"air_temperature": 36}},
+            "next_1_hours": {"details": {"precipitation_amount": 0}},
+        }
+        body = {"properties": {"timeseries": [{"data": now}]}}
+        return httpx.Response(200, json=body, request=request)
+
+    monkeypatch.setattr(insights.httpx, "get", get)
+    now = insights.suggestions(make())
+    assert now["weather"]["source"] == "MET Norway" and now["reason"].startswith("It's 36°C")
 
 
 def test_no_dish_fits(make, sky):

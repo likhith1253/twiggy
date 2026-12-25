@@ -99,8 +99,8 @@ export function Labels({ labels, name, inCart, onAdd }: LabelsProps) {
 export const WeatherCredit = ({ weather }: { weather: NonNullable<Picks["weather"]> }) => (
   <p className="muted small">
     {Math.round(weather.temperature_c)}°C{weather.raining && " and raining"} right now. Weather by{" "}
-    <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
-      Open-Meteo
+    <a href={weather.link} target="_blank" rel="noreferrer">
+      {weather.source}
     </a>
   </p>
 );

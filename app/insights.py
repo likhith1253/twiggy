@@ -1,5 +1,6 @@
 """What a user usually orders, what suits them right now, and totals for the insights page."""
 
+import logging
 import time
 from datetime import UTC, datetime, timedelta, timezone
 
@@ -13,6 +14,7 @@ from .db import tx
 from .policy import problems
 
 router = APIRouter(prefix="/api")
+logger = logging.getLogger(__name__)
 INDIA = timezone(timedelta(hours=5, minutes=30))
 HOT = 32  # °C
 MEALS = [  # from this hour in India, the meal, and a cuisine that suits it
@@ -57,6 +59,39 @@ def usual(caller: Caller, limit: int = 3) -> list[dict]:
     ][:limit]
 
 
+def open_meteo(at: dict) -> tuple[float, float]:
+    r = httpx.get(
+        "https://api.open-meteo.com/v1/forecast",
+        params={
+            "latitude": at["lat"],
+            "longitude": at["lon"],
+            "current": "temperature_2m,precipitation",
+        },
+        timeout=2,
+    )
+    now = r.raise_for_status().json()["current"]
+    return float(now["temperature_2m"]), float(now["precipitation"])
+
+
+def met_norway(at: dict) -> tuple[float, float]:
+    r = httpx.get(
+        "https://api.met.no/weatherapi/locationforecast/2.0/compact",
+        params=at,
+        headers={"User-Agent": "food-weather/1.0"},  # they refuse the default one
+        timeout=3,
+    )
+    now = r.raise_for_status().json()["properties"]["timeseries"][0]["data"]
+    rain = now["next_1_hours"]["details"]["precipitation_amount"]
+    return float(now["instant"]["details"]["air_temperature"]), float(rain)
+
+
+# Open-Meteo counts calls per address, and a host's address is shared with other apps.
+SOURCES = [
+    ("Open-Meteo", "https://open-meteo.com/", open_meteo),
+    ("MET Norway", "https://www.met.no/en", met_norway),
+]
+
+
 def weather(city: str) -> dict | None:
     """Now, at the city's centre: the user's own location is never sent."""
     until, seen = forecasts.get(city, (0, None))
@@ -64,24 +99,17 @@ def weather(city: str) -> dict | None:
         return seen
     with tx() as conn:
         place = city_centre(conn, city)
-    try:
-        r = httpx.get(
-            "https://api.open-meteo.com/v1/forecast",
-            params={
-                "latitude": round(place["lat"], 2),
-                "longitude": round(place["lng"], 2),
-                "current": "temperature_2m,precipitation",
-            },
-            timeout=2,
-        )
-        current = r.raise_for_status().json()["current"]
-        seen = {
-            "temperature_c": float(current["temperature_2m"]),
-            "raining": float(current["precipitation"]) > 0,
-        }
+    at = {"lat": round(place["lat"], 2), "lon": round(place["lng"], 2)}
+    seen, minutes = None, 5  # don't make every visitor wait while the services are down
+    for name, link, ask in SOURCES:
+        try:
+            degrees, rain = ask(at)
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as error:
+            logger.warning("weather from %s: %r", name, error)
+            continue
+        seen = {"temperature_c": degrees, "raining": rain > 0, "source": name, "link": link}
         minutes = 30
-    except (httpx.HTTPError, KeyError, TypeError, ValueError):
-        seen, minutes = None, 5  # don't make every visitor wait while the service is down
+        break
     forecasts[city] = (time.monotonic() + minutes * 60, seen)
     return seen
 
