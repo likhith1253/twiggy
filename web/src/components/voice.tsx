@@ -1,82 +1,293 @@
 import { useEffect, useRef, useState } from "react";
-import { Icon } from "./bits";
+import { ApiError, messageOf, request } from "../lib/api";
 
-// TypeScript has no types for this API yet, so this lists only what is used.
-type Recognition = {
-  lang: string;
-  interimResults: boolean;
-  start(): void;
-  stop(): void;
-  abort(): void;
-  onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-  onerror: (e: { error: string }) => void;
-  onend: () => void;
+export const canVoice = !!navigator.mediaDevices?.getUserMedia && "MediaRecorder" in window;
+
+export type Heard = { text: string; shown: string; sure: boolean; card?: string };
+/** A finished reply. Without an id the server can't read it, so the browser does. */
+export type Reply = { id?: string; aloud: string };
+type State = "off" | "starting" | "listening" | "hearing" | "thinking" | "speaking";
+
+export const SAYS: Record<State, string> = {
+  off: "",
+  starting: "Starting the mic",
+  listening: "Listening. Speak in Hindi, English or both.",
+  hearing: "Listening. Speak in Hindi, English or both.",
+  thinking: "Working on it",
+  speaking: "Genie is speaking",
 };
-type Speech = { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
-const { SpeechRecognition, webkitSpeechRecognition } = window as Speech;
-const Recognizer = SpeechRecognition ?? webkitSpeechRecognition;
+const STEP = 50; // ms between looks at the loudness
+const REMEMBER = "twiggy-voice";
+const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms));
 
-const PROBLEMS: Record<string, string> = {
-  "not-allowed": "Allow the microphone in your browser to speak, or just type.",
-  "no-speech": "Didn't hear anything. Try again, or type.",
-  network: "Voice needs a connection. Type instead.",
+type Live = { over: boolean; stop: AbortController; stream?: MediaStream; ctx?: AudioContext; release?: () => void };
+type Page = {
+  busy: () => boolean;
+  /** The order on the screen. Taken when someone starts to speak, so a late yes can't mean a newer one. */
+  card: () => string | undefined;
+  send: (heard: Heard) => Promise<unknown>;
 };
 
-/** Speech goes into the text box, so people can fix it before they send. onEnd gets the final words. */
-export function Voice({ onText, onEnd }: { onText: (text: string) => void; onEnd: (text: string) => void }) {
-  const [lang, setLang] = useState("en-IN");
-  const [on, setOn] = useState(false);
+/** One tap keeps the microphone on: hear, send, read the reply aloud, hear again. */
+export function useVoice(page: Page) {
+  const [state, setState] = useState<State>("off");
   const [note, setNote] = useState("");
-  const current = useRef<Recognition | null>(null);
-  useEffect(() => () => current.current?.abort(), []);
-  if (!Recognizer) return null;
+  const now = useRef(page);
+  now.current = page;
+  const live = useRef<Live | null>(null);
+  const reply = useRef<Reply | null>(null); // waiting to be read aloud
 
-  function toggle() {
-    if (on) return current.current?.stop();
-    const r = new Recognizer!();
-    r.lang = lang;
-    r.interimResults = true;
-    let heard = "";
-    r.onresult = (e) => {
-      heard = Array.from(e.results, (x) => x[0].transcript).join(" ");
-      onText(heard);
-    };
-    r.onerror = (e) => setNote(PROBLEMS[e.error] ?? "Voice didn't work. Type instead.");
-    r.onend = () => {
-      setOn(false);
-      if (heard) onEnd(heard);
-    };
-    current.current = r;
-    setNote("");
-    setOn(true);
-    r.start();
+  function stop(why = "") {
+    const v = live.current;
+    live.current = null;
+    reply.current = null;
+    if (v) {
+      v.over = true;
+      v.stop.abort();
+      v.stream?.getTracks().forEach((t) => t.stop());
+      void v.ctx?.close();
+      v.release?.();
+      if ("speechSynthesis" in window) speechSynthesis.cancel();
+    }
+    setState("off");
+    setNote(why);
   }
-  return (
-    <>
-      <button type="button" className={on ? "round on" : "round"} aria-pressed={on} aria-label="Speak instead of typing" title="Speak instead of typing" onClick={toggle}>
-        <Icon name="mic" />
-      </button>
-      <button
-        type="button"
-        className="round lang"
-        aria-label={lang === "en-IN" ? "Voice language: English. Switch to Hindi" : "Voice language: Hindi. Switch to English"}
-        disabled={on}
-        onClick={() => setLang(lang === "en-IN" ? "hi-IN" : "en-IN")}
-      >
-        {lang === "en-IN" ? "EN" : "हि"}
-      </button>
-      <span className={note ? "voice-note" : "sr"} role="status">
-        {on ? "Listening" : note}
-      </span>
-    </>
-  );
+
+  async function start(tapped: boolean) {
+    if (live.current) return;
+    const v: Live = { over: false, stop: new AbortController() };
+    live.current = v;
+    setNote("");
+    setState("starting");
+    try {
+      // Two tabs would both hear and send the same words.
+      const free = await new Promise<boolean>((tell) => {
+        if (!navigator.locks) return tell(true);
+        void navigator.locks.request("twiggy-mic", { ifAvailable: true }, (lock) => {
+          tell(!!lock);
+          return lock ? new Promise<void>((done) => (v.release = done)) : undefined;
+        });
+      });
+      if (!free) return stop("The mic is on in another Twiggy tab.");
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      v.stream = stream;
+      v.ctx = new AudioContext();
+      // Before the first tap on a page, browsers may keep sound switched off.
+      await Promise.race([v.ctx.resume(), sleep(1000)]);
+      if (v.over) {
+        stream.getTracks().forEach((t) => t.stop());
+        v.release?.();
+        return;
+      }
+      if (v.ctx.state !== "running") return stop("Tap the mic to talk.");
+      if (tapped) localStorage.setItem(REMEMBER, "on");
+      await listen(v);
+    } catch (e) {
+      if (v.over) return v.release?.();
+      const refused = e instanceof DOMException && e.name === "NotAllowedError";
+      stop(refused ? "Allow the microphone in your browser to speak, or just type." : e instanceof ApiError ? e.message : "The mic didn't work. You can type instead.");
+    }
+  }
+
+  async function listen(v: Live) {
+    const ctx = v.ctx!;
+    const meter = ctx.createAnalyser();
+    meter.fftSize = 2048;
+    ctx.createMediaStreamSource(v.stream!).connect(meter);
+    let misses = 0;
+    while (!v.over) {
+      const next = reply.current;
+      if (next) {
+        reply.current = null;
+        setState("speaking");
+        await play(v, next);
+        await sleep(350); // the room's echo of the last word
+        continue;
+      }
+      if (now.current.busy()) {
+        setState("thinking");
+        await sleep(100);
+        continue;
+      }
+      setState("listening");
+      const got = await record(v, meter, () => setState("hearing"), () => now.current.busy() || !!reply.current, now.current.card);
+      if (v.over || !got) continue;
+      if (got === "quiet") return stop("The mic went off after two quiet minutes. Tap it to talk.");
+      setState("thinking");
+      let heard: Omit<Heard, "card">;
+      try {
+        const r = await request("/api/listen", { body: got.sound, signal: v.stop.signal });
+        heard = await r.json();
+      } catch (e) {
+        if (v.over) return;
+        if (!(e instanceof ApiError) || !["TOO_LONG", "TOO_MANY", "OFFLINE"].includes(e.code)) throw e;
+        setNote(messageOf(e));
+        await sleep(4000);
+        setNote("");
+        continue;
+      }
+      if (v.over) return;
+      if (!heard.text) {
+        // A noisy room must not use up everyone's voice quota.
+        if (++misses >= 4) return stop("It's too noisy to hear you. Tap the mic to try again, or type.");
+        continue;
+      }
+      misses = 0;
+      if (!now.current.busy()) await now.current.send({ ...heard, card: got.card });
+    }
+  }
+
+  // Someone who used voice before gets it back by itself, if the browser already allows the mic.
+  useEffect(() => {
+    if (!canVoice) return;
+    let left = false;
+    async function again() {
+      if (localStorage.getItem(REMEMBER) !== "on") return;
+      const allowed = await navigator.permissions?.query({ name: "microphone" as PermissionName }).catch(() => null);
+      if (!left && !document.hidden && allowed?.state === "granted") void start(false);
+    }
+    let paused = false;
+    const look = () => {
+      if (document.hidden) {
+        paused = !!live.current;
+        if (paused) stop();
+      } else if (paused) void again();
+    };
+    void again();
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      left = true;
+      document.removeEventListener("visibilitychange", look);
+      stop();
+    };
+  }, []);
+
+  return {
+    state,
+    note,
+    on: state !== "off",
+    stop: () => live.current && stop(),
+    toggle() {
+      if (!live.current) return void start(true);
+      localStorage.removeItem(REMEMBER);
+      stop();
+    },
+    /** Reads this aloud next, if voice is on. */
+    say(next: Reply) {
+      if (live.current && next.aloud.trim()) reply.current = next;
+    },
+  };
 }
 
-export const canListen = !!Recognizer;
-export const canSpeak = "speechSynthesis" in window;
-export function speak(text: string) {
-  speechSynthesis.cancel();
-  const words = new SpeechSynthesisUtterance(text.replaceAll("**", ""));
-  words.lang = /[\u0900-\u097F]/.test(text) ? "hi-IN" : "en-IN";
-  speechSynthesis.speak(words);
+/** Records until the person has finished a sentence. Null when something else happened first. */
+async function record(v: Live, meter: AnalyserNode, onSpeech: () => void, interrupted: () => boolean, card: () => string | undefined) {
+  const type = ["audio/webm;codecs=opus", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
+  const wave = new Float32Array(meter.fftSize);
+  const began = performance.now();
+  let floor = 0.01;
+  for (;;) {
+    const pieces: Blob[] = [];
+    const recorder = new MediaRecorder(v.stream!, type ? { mimeType: type } : undefined);
+    recorder.ondataavailable = (e) => pieces.push(e.data);
+    const ended = new Promise<void>((done) => (recorder.onstop = () => done()));
+    recorder.start(); // before any sound, so the first soft word ("don't") is never lost
+    const from = performance.now();
+    let voiced = 0;
+    let last = 0;
+    let order: string | undefined;
+    let result: "again" | "done" | null = null;
+    while (!result) {
+      await sleep(STEP);
+      if (v.over || interrupted()) break;
+      meter.getFloatTimeDomainData(wave);
+      const loudness = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length);
+      const loud = loudness > Math.max(0.01, floor * 2.5);
+      // Follows the background: down at once, up slowly, so speech doesn't count as background.
+      floor = loudness < floor ? loudness : Math.min(floor * 1.01, loudness);
+      const time = performance.now();
+      if (loud) {
+        voiced += STEP;
+        last = time;
+      } else if (voiced < 200 && time - last > 600) voiced = 0; // a click or a cough
+      if (voiced >= 200 && order === undefined) {
+        order = card() ?? "";
+        onSpeech();
+      }
+      // With an order waiting, give people time for "yes... no, make it two".
+      if (voiced >= 200 && time - last > (order ? 1600 : 1000)) result = "done";
+      else if (voiced >= 200 && time - from > 20_000) result = "done";
+      else if (voiced < 200 && !loud && time - from > 6000) result = "again"; // drops the silence so far
+    }
+    if (recorder.state !== "inactive") recorder.stop();
+    await Promise.race([ended, sleep(1000)]);
+    if (!result) return null;
+    if (result === "done") return { sound: new Blob(pieces, { type: recorder.mimeType }), card: order || undefined };
+    if (performance.now() - began > 120_000) return "quiet";
+  }
+}
+
+/** Genie's own voice, or the browser's when that one is busy or breaks off. */
+async function play(v: Live, reply: Reply) {
+  const ctx = v.ctx!;
+  const out = ctx.createGain();
+  out.connect(ctx.destination);
+  try {
+    if (!reply.id) throw new Error("not a saved reply");
+    const slow = new AbortController();
+    const timer = setTimeout(() => slow.abort(), 9000);
+    const r = await request("/api/speak", { body: { reply: reply.id }, signal: AbortSignal.any([v.stop.signal, slow.signal]) });
+    clearTimeout(timer);
+    const reader = r.body!.getReader();
+    let end = 0;
+    let rest = new Uint8Array(0);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const bytes = new Uint8Array(rest.length + value.length);
+      bytes.set(rest);
+      bytes.set(value, rest.length);
+      const count = bytes.length >> 1;
+      rest = bytes.slice(count * 2);
+      if (!count) continue;
+      const samples = new Int16Array(bytes.buffer, 0, count);
+      const sound = ctx.createBuffer(1, count, 24000);
+      sound.copyToChannel(Float32Array.from(samples, (s) => s / 32768), 0);
+      const source = ctx.createBufferSource();
+      source.buffer = sound;
+      source.connect(out);
+      end = Math.max(end, ctx.currentTime + 0.2);
+      source.start(end);
+      end += sound.duration;
+    }
+    // Until the speaker is done, not the download, or the mic would hear Genie's own question.
+    const limit = performance.now() + (end - ctx.currentTime) * 1000 + 2000;
+    while (!v.over && ctx.currentTime < end + (ctx.outputLatency || 0) && performance.now() < limit) await sleep(50);
+  } catch {
+    out.disconnect();
+    if (!v.over) await browserVoice(reply.aloud);
+  }
+}
+
+if ("speechSynthesis" in window) speechSynthesis.getVoices(); // the list loads after the first call
+
+/** An Indian voice if this device has any. Google's Hindi voice reads English with an Indian accent. */
+function indianVoice(hindi: boolean) {
+  const all = speechSynthesis.getVoices();
+  const of = (lang: string) => all.filter((x) => x.lang.replace("_", "-").startsWith(lang));
+  const man = (list: SpeechSynthesisVoice[]) => list.find((x) => /prabhat|ravi|madhur|hemant|rishi|male/i.test(x.name) && !/female/i.test(x.name)) ?? list[0];
+  return hindi ? man(of("hi-IN")) : (man(of("en-IN")) ?? man(of("hi-IN")));
+}
+
+function browserVoice(text: string) {
+  if (!("speechSynthesis" in window)) return Promise.resolve();
+  return new Promise<void>((done) => {
+    const words = new SpeechSynthesisUtterance(text.replaceAll("**", ""));
+    const voice = indianVoice(/[\u0900-\u097F]/.test(text));
+    if (voice) words.voice = voice;
+    words.lang = voice?.lang ?? "en-IN";
+    words.onend = words.onerror = () => done();
+    setTimeout(done, 4000 + text.length * 110); // some browsers never say they finished
+    speechSynthesis.cancel();
+    speechSynthesis.speak(words);
+  });
 }

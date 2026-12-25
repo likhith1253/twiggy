@@ -5,6 +5,7 @@ import type { Plugin } from "vite";
  * can be worked on without an AI key. Try "yes", "no", "drop", "fail", or any dish name. */
 export function mock(api: string): Plugin {
   async function chat(req: IncomingMessage, res: ServerResponse) {
+    if (req.url === "/language") return res.end("[]");
     if (req.method === "GET") return res.end('{"messages":[],"pending":null}');
     if (req.method === "DELETE") return res.end('{"ok":true}');
     let raw = "";

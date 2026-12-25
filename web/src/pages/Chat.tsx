@@ -4,7 +4,7 @@ import { Icon, Loading, Money, RichText, Sheet, Sign, Streamed } from "../compon
 import { CartHead, CartPanel, tiers } from "../components/cart";
 import { isOver, PreviewCard, Tracker, type PreviewState } from "../components/order";
 import { labelOf, Labels, usePicks, WeatherCredit, type Label } from "../components/picks";
-import { canListen, canSpeak, speak, Voice } from "../components/voice";
+import { canVoice, SAYS, useVoice, type Heard } from "../components/voice";
 import { api, ApiError, messageOf, request, type Cart, type Order, type Pick, type Placed, type Preview, type User } from "../lib/api";
 import { useCart } from "../lib/cart";
 import { rupees } from "../lib/format";
@@ -30,7 +30,9 @@ type Frame =
   | { type: "preview"; preview: Preview }
   | { type: "order"; order: Order }
   | { type: "error"; message: string }
-  | { type: "done" };
+  | { type: "done"; id?: string; aloud?: string; line?: string; hindi?: boolean };
+type Language = "en" | "hi";
+const CHOICE = "twiggy-reply";
 type History = {
   messages: { role: "user" | "assistant"; text: string; tools?: { name: string; ok: boolean; summary: string }[] }[];
   pending: Preview | null;
@@ -103,7 +105,8 @@ export function Chat({ user }: { user: User }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState(false);
-  const [aloud, setAloud] = useState(false);
+  const [language, setLanguage] = useState(() => localStorage.getItem(CHOICE) as Language | null);
+  const [latest, setLatest] = useState<Language>("en"); // what Genie used last, until the person chooses
   const [heard, setHeard] = useState(""); // finished replies, for screen readers
   const wide = useMedia("(min-width: 1000px)");
   const picks = usePicks();
@@ -112,12 +115,17 @@ export function Chat({ user }: { user: User }) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const gone = useRef(false); // left mid-reply, so the rest of it must not speak, fly or send
+  const voice = useVoice({
+    busy: () => busy,
+    card: () => entries?.find(canConfirm)?.preview.confirmation_id,
+    send: (heard: Heard) => send(heard.text, heard),
+  });
 
   useEffect(() => {
     let live = true;
     async function load() {
       const [chat, orders] = await Promise.all([
-        api<History>("/api/chat").catch(() => null),
+        api<History>(`/api/chat${language ? `?reply=${language}` : ""}`).catch(() => null),
         api<Order[]>("/api/orders").catch(() => []),
       ]);
       const list: Entry[] = (chat?.messages ?? []).map((m, n) =>
@@ -139,7 +147,6 @@ export function Chat({ user }: { user: User }) {
     return () => {
       live = false;
       gone.current = true;
-      if (canSpeak) speechSynthesis.cancel();
     };
   }, []);
 
@@ -175,10 +182,12 @@ export function Chat({ user }: { user: User }) {
     change((list) => list.map((e) => (isOpen(e) ? { ...e, state } : e)));
   const isOpen = (e: Entry): e is PreviewEntry =>
     e.kind === "preview" && e.state !== "ordered" && e.state !== "declined";
+  const canConfirm = (e: Entry): e is PreviewEntry => isOpen(e) && e.state !== "stale";
   const showPreview = (preview: Preview, viaChat: boolean) =>
     change((list) => {
       // The second question about a large order keeps the first one's deadline.
-      const again = list.some((e) => isOpen(e) && e.preview.expires_at === preview.expires_at);
+      const old = list.find((e) => isOpen(e) && e.preview.expires_at === preview.expires_at) as PreviewEntry | undefined;
+      const again = old && (old.preview.confirmation_id !== preview.confirmation_id || old.state === "again");
       // Only the newest preview can be confirmed, so older ones leave the page.
       return [...list.filter((e) => !isOpen(e)), { kind: "preview", preview, state: again ? "again" : "open", viaChat }];
     });
@@ -197,14 +206,14 @@ export function Chat({ user }: { user: User }) {
     });
 
   /** Sends one message and shows the reply as it arrives. Returns false if Genie didn't finish. */
-  async function send(message: string): Promise<boolean> {
+  async function send(message: string, heard?: Heard): Promise<boolean> {
     if (gone.current || busy || !message.trim()) return false;
     setBusy(true);
     stick.current = true;
-    push({ kind: "user", text: message });
-    const open = entries?.find(isOpen); // so a yes can only mean the card on this screen
+    push({ kind: "user", text: heard?.shown ?? message });
+    const card = heard ? heard.card : entries?.find(canConfirm)?.preview.confirmation_id; // so a yes can only mean the card on this screen
     let reply = "";
-    let finished = false;
+    let end: (Frame & { type: "done" }) | undefined;
     let settled = false; // this reply showed a card or placed the order
     let failed = "";
     function handle(f: Frame) {
@@ -237,10 +246,12 @@ export function Chat({ user }: { user: User }) {
         showOrder(f.order);
       }
       else if (f.type === "error") failed = f.message;
-      else if (f.type === "done") finished = true;
+      else if (f.type === "done") end = f;
     }
     try {
-      const r = await request("/api/chat", { body: { message, confirmation_id: open?.preview.confirmation_id } });
+      const r = await request("/api/chat", {
+        body: { message, confirmation_id: card, reply: language, ...(heard && { spoken: true, sure: heard.sure }) },
+      });
       const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
       const parse = sseParser();
       for (;;) {
@@ -248,7 +259,7 @@ export function Chat({ user }: { user: User }) {
         if (done) break;
         for (const data of parse(value)) handle(JSON.parse(data));
       }
-      if (!finished && !failed) failed = "The connection dropped before Genie finished. Check your cart, then send it again.";
+      if (!end && !failed) failed = "The connection dropped before Genie finished. Check your cart, then send it again.";
     } catch (e) {
       const missing = e instanceof ApiError && (e.status === 404 || e.status >= 500);
       failed = missing
@@ -263,15 +274,16 @@ export function Chat({ user }: { user: User }) {
       list.map((e) => (e.kind === "genie" ? { ...e, parts: e.parts.map((p) => (p.type === "tool" && p.ok === undefined ? { ...p, ok: false } : p)) } : e)),
     );
     // Genie moved on to something else, so the old card must not take a later yes.
-    if (!failed && !settled) settle(/^no\b/i.test(message.trim()) ? "declined" : "stale");
+    if (!failed && !settled) settle(end?.line === "stopped" ? "declined" : "stale");
     if (failed) {
       push({ kind: "problem", text: failed });
       // Sending again by itself could add the same dish twice, so the person decides.
-      if (message !== "yes" && message !== "no") setText((now) => now || message);
+      if (!heard && message !== "yes" && message !== "no") setText((now) => now || message);
     }
     void control.refresh();
     setHeard(reply || failed);
-    if (aloud && reply) speak(reply);
+    if (end?.hindi !== undefined) setLatest(end.hindi ? "hi" : "en");
+    voice.say(failed ? { aloud: failed } : { id: end?.id, aloud: end?.aloud ?? reply });
     setBusy(false);
     return !failed;
   }
@@ -319,6 +331,25 @@ export function Chat({ user }: { user: User }) {
 
   async function decline(entry: PreviewEntry) {
     if (!entry.viaChat || (await send("no"))) settle("declined");
+  }
+
+  /** Also changes the replies already on the screen. */
+  async function choose(next: Language) {
+    setLanguage(next);
+    localStorage.setItem(CHOICE, next);
+    try {
+      const replies = await api<{ was: string[]; text: string }[]>("/api/chat/language", { body: { reply: next } });
+      change((list) =>
+        list.map((e) => {
+          if (e.kind !== "genie") return e;
+          const words = e.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
+          const same = replies.find((r) => r.was.includes(words));
+          return same ? { ...e, parts: [...e.parts.filter((p) => p.type === "tool"), { type: "text", text: same.text }] } : e;
+        }),
+      );
+    } catch {
+      // The next replies still come in the chosen language.
+    }
   }
 
   async function clear() {
@@ -370,7 +401,7 @@ export function Chat({ user }: { user: User }) {
                 <Border />
                 <h1>What are you hungry for, {user.name.split(" ")[0]}?</h1>
                 <p className="muted">
-                  {canListen ? "Type it, or tap the mic and speak." : "Type it any way you like."} Delivering in {user.city}, budget {rupees(user.budget)}.
+                  {canVoice ? "Type it, or tap the mic and speak in Hindi, English or both." : "Type it any way you like."} Delivering in {user.city}, budget {rupees(user.budget)}.
                 </p>
                 <ul className="starters">
                   {STARTERS.map((s) => (
@@ -463,7 +494,11 @@ export function Chat({ user }: { user: User }) {
             rows={1}
             maxLength={1000}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onPointerDown={voice.stop}
+            onChange={(e) => {
+              voice.stop();
+              setText(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -471,33 +506,33 @@ export function Chat({ user }: { user: User }) {
               }
             }}
           />
-          <Voice
-            onText={setText}
-            onEnd={(words) => {
-              // Hands-free when replies are read aloud. An order on the screen still needs a tap or a typed yes.
-              if (!aloud || entries?.some(isOpen)) return;
-              setText("");
-              void send(words);
-            }}
-          />
+          {canVoice && (
+            <button
+              type="button"
+              className={voice.on ? `round on ${voice.state}` : "round"}
+              aria-pressed={voice.on}
+              aria-label="Talk to Genie"
+              title={voice.on ? "Turn the mic off" : "Talk to Genie"}
+              onClick={voice.toggle}
+            >
+              <Icon name="mic" />
+            </button>
+          )}
+          <span className={voice.note || voice.on ? "voice-note" : "sr"} role="status">
+            {voice.note || SAYS[voice.state]}
+          </span>
           <button className="round send" aria-label="Send" disabled={busy || !text.trim()}>
             <Icon name="send" />
           </button>
         </form>
         <div className="under">
-          {canSpeak && (
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={aloud}
-                onChange={(e) => {
-                  setAloud(e.target.checked);
-                  if (!e.target.checked) speechSynthesis.cancel();
-                }}
-              />
-              Hands-free voice (optional)
-            </label>
-          )}
+          <div className="switch" role="group" aria-label="Language of Genie's replies">
+            {(["en", "hi"] as const).map((l) => (
+              <button key={l} type="button" aria-pressed={(language ?? latest) === l} disabled={busy} onClick={() => choose(l)}>
+                {l === "en" ? "English" : "Hinglish"}
+              </button>
+            ))}
+          </div>
           {!!entries?.length && (
             <button className="link" disabled={busy} onClick={clear}>
               Clear chat

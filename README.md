@@ -57,7 +57,7 @@ This token can order without a tap, so that a test script can finish an order. T
 | G2 | Remembers allergies and your usual dishes | Done |
 | G3 | Live order tracking, pushed to the page | Done |
 | Extra | Online payment with a test bank, refunds, Continue with Google | Done |
-| Extra | Voice, Hindi and Hinglish, group orders, weather and time suggestions, insights | Done |
+| Extra | Hands-free voice in Hindi, English or both, replies in English or Hinglish, group orders, weather and time suggestions, insights | Done |
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the diagrams, the data model and the reasons behind each choice.
 

@@ -5,7 +5,7 @@ export function Privacy() {
   return (
     <div className="page">
       <Masthead title="Privacy">
-        <p>Twiggy Genie is a contest demo by Likhith Ponnada. Updated 24 December 2026.</p>
+        <p>Twiggy Genie is a contest demo by Likhith Ponnada. Updated 26 December 2026.</p>
       </Masthead>
       <h2>What we keep</h2>
       <p>
@@ -27,7 +27,10 @@ export function Privacy() {
         <li>An assistant you connect can see your cart and the orders it asks about, including the delivery address.</li>
         <li>If you join a group order, we keep the name, diet and allergies you give. Everyone in it sees your name, and the host sees what you picked.</li>
         <li>Render runs the site and Neon stores the database.</li>
-        <li>If you use the microphone, your browser turns speech into text, and some browsers send the sound to their maker.</li>
+        <li>
+          While the microphone is on, what you say goes to Groq, which turns it into text, and Google Gemini reads Genie's replies
+          aloud. We don't keep the recordings. If that voice is busy, your browser's own voice reads instead.
+        </li>
       </ul>
       <p>We don't sell your data, show ads or use tracking cookies. The only cookies are the ones that log you in.</p>
       <h2>How long, and how to delete it</h2>

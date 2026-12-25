@@ -133,18 +133,19 @@ async function failure(r: Response): Promise<ApiError> {
 let behind = 0;
 export const serverNow = () => Date.now() + behind;
 
-type Options = { method?: string; body?: unknown; member?: string };
+type Options = { method?: string; body?: unknown; member?: string; signal?: AbortSignal };
 
-export async function request(path: string, { method, body, member }: Options = {}): Promise<Response> {
+export async function request(path: string, { method, body, member, signal }: Options = {}): Promise<Response> {
   let r: Response;
   try {
     r = await fetch(path, {
       method: method ?? (body === undefined ? "GET" : "POST"),
       headers: {
-        ...(body !== undefined && { "Content-Type": "application/json" }),
+        ...(body !== undefined && { "Content-Type": body instanceof Blob ? body.type : "application/json" }),
         ...(member && { "X-Member-Token": member }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
+      signal,
     });
   } catch {
     throw new ApiError(0, "OFFLINE", OFFLINE);

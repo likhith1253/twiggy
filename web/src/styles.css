@@ -263,7 +263,7 @@ button:disabled {
   border-radius: 50%;
   background: none;
 }
-.round:hover:not(:disabled) {
+.round:hover:not(:disabled, .on) {
   background: var(--sunk);
 }
 .round.on {
@@ -1179,8 +1179,30 @@ details[open] > summary::after {
 .composer textarea:focus {
   outline: none;
 }
-.composer .lang {
+.composer .hearing {
+  animation: hearing 0.9s ease-in-out infinite alternate;
+}
+@keyframes hearing {
+  to {
+    box-shadow: 0 0 0 7px color-mix(in srgb, var(--bad) 30%, transparent);
+  }
+}
+.switch {
+  display: flex;
+  align-items: center;
+}
+.switch button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+.switch [aria-pressed="true"] {
+  color: inherit;
   font-weight: 700;
+  text-decoration: underline 2px var(--rani);
+  text-underline-offset: 6px;
 }
 .composer .send {
   background: var(--rani);
