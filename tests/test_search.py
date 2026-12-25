@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from app.catalog import matcher, wanted
+from app.catalog import matcher, wanted, wants_sweet
 
 DATA = Path(__file__).parent.parent / "data"
 SHOPS = {r["id"]: r for r in json.loads((DATA / "restaurants.json").read_text("utf8"))}
@@ -45,3 +45,18 @@ def test_everyday_phrases():
     assert find("Biriyani", "Mumbai") == find("biryani for two", "Mumbai") != []
     assert {d["cuisine"] for d in find("chinese food", "Bengaluru")} == {"Chinese"}
     assert len(find("light jain lunch", "Pune", "jain")) == 500
+
+
+@pytest.mark.parametrize("query", ["something sweet", "sweets", "kuch meetha", "मीठा", "dessert"])
+def test_sweet_means_only_desserts(query):
+    found = find(query, "Bengaluru", "veg")
+    assert found and {d["cuisine"] for d in found} == {"Desserts"}
+
+
+def test_sweet_with_a_dish_and_sweet_in_a_restaurant_name():
+    assert {d["name"].split(" (")[0] for d in find("sweet gulab jamun", "Bengaluru")} == {
+        "Gulab Jamun"
+    }
+    corner = find("sweet corner", "Bengaluru")
+    assert corner and all(d["restaurant"].startswith("Sweet Corner") for d in corner)
+    assert not wants_sweet("not too sweet") and wants_sweet("Something sweet.")

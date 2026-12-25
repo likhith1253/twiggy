@@ -59,7 +59,7 @@ class Unavailable(Exception):
 
 async def stream(messages: list[dict], tools: list[dict] | None = None) -> AsyncIterator[dict]:
     """Yields {"type": "text", "delta"} pieces, then one {"type": "final"} with the text, the tool
-    calls, the token usage and who answered. Changes provider only while no text has been sent."""
+    calls, the token usage and who answered. A {"type": "rewind"} takes back the pieces so far."""
     order = "groq,gemini,groq_qwen,gemini_flash,groq_small"
     wanted = os.environ.get("LLM_PROVIDERS", order).split(",")
     names = [n.strip() for n in wanted if n.strip() in PROVIDERS]
@@ -82,7 +82,7 @@ async def stream(messages: list[dict], tools: list[dict] | None = None) -> Async
             except (Unavailable, httpx.TransportError) as e:
                 logger.warning("%s failed: %s", name, e or type(e).__name__)
                 if sent:
-                    raise LLMError("The AI stopped half way. Please send that again.") from e
+                    yield {"type": "rewind"}  # half a sentence is out: the next model starts over
                 if getattr(e, "retry_after", None) is not None:
                     waits.append(e.retry_after)
                     resting[name] = time.monotonic() + e.retry_after

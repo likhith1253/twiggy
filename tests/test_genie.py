@@ -263,12 +263,11 @@ def test_falls_back_before_any_text(providers, failure):
     assert events[-1]["provider"] == "groq" and events[-1]["usage"]["input"] == 7
 
 
-def test_no_fallback_after_text_was_sent(providers):
+def test_starts_over_when_the_first_model_breaks_off(providers):
     cut = httpx.Response(200, text=f"data: {json.dumps(piece(content='Hel'))}\n\n")
-    seen = providers({"gemini": cut, "groq": httpx.Response(200, text=GOOD)})
-    with pytest.raises(llm.LLMError, match="half way"):
-        asyncio.run(collect())
-    assert len(seen) == 1
+    providers({"gemini": cut, "groq": httpx.Response(200, text=GOOD)})
+    kinds = [e.get("delta", e["type"]) for e in asyncio.run(collect())]
+    assert kinds == ["Hel", "rewind", "Hel", "lo", "final"]
 
 
 def test_waits_once_for_a_short_rate_limit(providers):
@@ -399,6 +398,9 @@ def test_replies_have_no_signs_nobody_says():
 
 
 def test_scores_in_brackets_are_dropped_but_words_stay():
+    assert (
+        genie.human("Dabeli, ₹92, spice 2/5, from Urban Co", False) == "Dabeli, ₹92, from Urban Co"
+    )
     text = "Pav Bhaji (Large) is spicy (4/5) and has milk (dairy)."
     assert genie.human(text, False) == "Pav Bhaji (Large) is spicy and has milk (dairy)."
 

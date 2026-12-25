@@ -2,6 +2,7 @@
 and only when the logged-in user says yes to the preview on their screen."""
 
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -22,7 +23,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from . import accounts, llm, orders
 from .accounts import Caller
 from .api import Session
-from .catalog import CUISINES, catalogue
+from .catalog import CUISINES, catalogue, wants_sweet
 from .db import Rule, digest, log, tx
 from .insights import usual, weather_now
 from .mcp_server import storable
@@ -69,6 +70,14 @@ and no limit they didn't give.
 also matches restaurant names, so check that the dish itself is what they asked for. "For two" \
 means quantity 2. "Make it two" means mode "set" with quantity 2. Keep the number they asked for \
 when they take a different dish: "10 biryanis" becomes 10 of the new one.
+- When they ask you to compare, or ask what is different, or want a list, answer that and add \
+nothing. The app shows every dish you found as a card, so for a list say how many there are and \
+name only your two or three favourites. If no dish has the price they say, tell them, and use the \
+nearest one with its real price.
+- Comparing: say which one you would take and why. A lower rating, a longer wait or a higher price \
+is a downside, never a feature, so if the cheaper one also has the better rating and comes sooner, \
+say there's no good reason to pay more. Mention spice only if it is 3 or more, or if one is clearly \
+hotter. Menus don't tell portion size or taste, so say you can't see that instead of guessing.
 - After adding, say in one short sentence what you picked and why. Leave out price and time, \
 because the app shows both right after you.
 - To swap a dish, find the new one first, then set the old one to 0 and add the new one.
@@ -191,6 +200,7 @@ def told(note: str, hindi: bool) -> str:
 def human(text: str, hindi: bool) -> str:
     """Signs and short forms that nobody says out loud."""
     text = re.sub(r" ?\([^()\n]*\d[^()\n]*\)", "", text)  # "spicy (4/5)"
+    text = re.sub(r",? ?\b(?:spice|rated|rating) \d(?:\.\d)?/5", "", text)
     more, less = ("kam se kam", "zyada se zyada") if hindi else ("at least", "at most")
     for sign, words in (
         (r"≥|>=", more),
@@ -678,8 +688,13 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
     for _ in range(MAX_STEPS):
         # Once the cart changed, a preview follows, so the model's own questions are dropped.
         live = not turn.changed
+        before = turn.text, copy.deepcopy(turn.parts)
         real, held, invented = known_prices(messages), "", False
         async for event in llm.stream(messages, tools):
+            if event["type"] == "rewind":
+                turn.emit({"type": "rewind", "count": len(turn.text) - len(before[0])})
+                turn.text, turn.parts = before[0], copy.deepcopy(before[1])
+                held, invented = "", False
             if event["type"] == "text" and live and not corrected and not invented:
                 # A sentence is shown once it is complete and its prices are known to be real.
                 *ready, held = re.split(r"(?<=[.!?।\n])(?<!Rs\.)(?=\s)", held + event["delta"])
@@ -810,6 +825,9 @@ async def use_tool(turn: Turn, client: Client, call: dict) -> str:
         # Models like to add the usual budget as a price limit, which hides dishes nobody ruled out.
         if "max_price" not in turn.limits and args.get("max_price") == turn.caller.user["budget"]:
             del args["max_price"]
+        # "Something sweet" once became a search for everything, with pav bhaji in the answer.
+        if not args.get("query") and not args.get("cuisine") and wants_sweet(turn.message):
+            args["cuisine"] = "Desserts"
     if name == "add_to_cart":
         if swaps_only_dish(turn):
             args["replace_cart"] = True
@@ -881,7 +899,7 @@ def fits(dish: dict, avoid: list[str]) -> bool:
 
 
 def for_screen(data: dict, avoid: list[str]) -> dict:
-    """The first dishes the model saw, so the chat can draw them."""
+    """The dishes the model saw, so the chat can draw them."""
     shops = data["restaurants"] if "restaurants" in data else [{**data["restaurant"], **data}]
     keys = ("name", "price", "veg_type", "spice_level", "rating", "eta_minutes")
     dishes = [
@@ -895,7 +913,7 @@ def for_screen(data: dict, avoid: list[str]) -> dict:
         for d in r["dishes"]
         if fits(d, avoid)
     ]
-    return {"dishes": dishes[:8]}
+    return {"dishes": dishes}
 
 
 def shorten(data: dict, avoid: list[str]) -> dict:

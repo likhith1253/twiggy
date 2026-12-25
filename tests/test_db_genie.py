@@ -657,3 +657,30 @@ def test_only_the_last_reply_is_read_and_only_to_its_owner(user, model, monkeypa
     assert speak(u, new).content == b"abcd"
     assert "343 rupees" in read[0] and "₹" not in read[0]
     assert speak(u, old).status_code == 404 and speak(other, new).status_code == 404
+
+
+def test_something_sweet_never_shows_pav_bhaji(user, model):
+    model([("search_restaurants", {"max_price": 200, "limit": 10})], "Which one do you want?")
+    shown = user().say("Something sweet.")["tool_end"]["dishes"]
+    sweets = ("Chocolate Brownie", "Fruit Custard", "Gulab Jamun", "Peanut Chikki", "Rasmalai")
+    assert shown and all(d["name"].startswith(sweets) for d in shown)
+
+
+def test_a_reply_that_breaks_off_is_said_again_once(user, monkeypatch):
+    async def stream(messages, tools=None):
+        yield {"type": "text", "delta": "The first one. Th"}
+        yield {"type": "rewind"}
+        yield {"type": "text", "delta": "Take the cheaper one."}
+        yield {
+            "type": "final",
+            "text": "Take the cheaper one.",
+            "tool_calls": [],
+            "usage": {},
+            "provider": "fake",
+            "model": "fake",
+        }
+
+    monkeypatch.setattr(llm, "stream", stream)
+    u = user()
+    assert u.say("which fruit custard is better")["rewind"]["count"] == len("The first one.")
+    assert u.get("chat")["messages"][-1]["text"] == "Take the cheaper one."

@@ -83,9 +83,14 @@ CUISINES = (
     "South Indian",
     "Street Food",
 )
+# No menu says "sweet". It means the Desserts cuisine.
+SWEET = set(
+    "sweet dessert sweetdish meetha mitha meethe meethi meeta mithai"
+    " मीठा मीठे मीठी मीटा मीता मिठाई स्वीट डेजर्ट डेज़र्ट".split()
+)
 FILLER = set(
     "a an the for of me us my i want get give some something anything food dish dishes meal meals"
-    " please one two three four people person lunch dinner breakfast light nice good order".split()
+    " kuch koi please one two three four people person lunch dinner breakfast light nice good order".split()
 )
 
 
@@ -106,10 +111,21 @@ def has(text: str, terms: list[str]) -> bool:
     return all(any(h.startswith(t) for h in have) for t in terms)
 
 
+def wants_sweet(text: str) -> bool:
+    no = re.search(
+        r"\b(?:not|no|less|without|nahi|nahin|mat|kam|bina)\b|नहीं|मत|कम|बिना", text.lower()
+    )
+    return not no and bool(SWEET & set(words(text)))
+
+
 def matcher(terms: list[str], dish_names: str):
     """A word that dish names use must be in the dish's own name. Otherwise "chicken biryani" would
     find a chicken roll at a biryani restaurant. Other words can match the restaurant or cuisine."""
     food = [t for t in terms if has(dish_names, [t])]
+    rest = [t for t in terms if t not in SWEET and t != "veg"]
+    # "sweet", "sweet jamun", but not "Sweet Corner", which is a restaurant that sells dosa.
+    if SWEET & set(terms) and all(t in food for t in rest):
+        return lambda d: d["cuisine"] == "Desserts" and has(d["name"], rest)
     # "Dosa House" names a place. "dosa" alone is the dish, even if a place has it in its name.
     place = len(food) < len(terms)
     return lambda d: (

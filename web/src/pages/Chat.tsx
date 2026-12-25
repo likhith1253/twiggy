@@ -24,6 +24,7 @@ type Entry =
 type PreviewEntry = Entry & { kind: "preview" };
 type Frame =
   | { type: "text"; delta: string }
+  | { type: "rewind"; count: number }
   | { type: "tool_start"; id: string; name: string; args: Record<string, unknown> }
   | { type: "tool_end"; id: string; name: string; ok: boolean; summary: string; ms: number; dishes?: Pick[] }
   | { type: "cart"; cart: Cart }
@@ -225,6 +226,13 @@ export function Chat({ user }: { user: User }) {
           return last?.type === "text"
             ? [...parts.slice(0, -1), { type: "text", text: last.text + f.delta }]
             : [...parts, { type: "text", text: f.delta }];
+        });
+      } else if (f.type === "rewind" && f.count) {
+        // One AI broke off, and the next one says it from the start.
+        reply = reply.slice(0, -f.count);
+        editReply((parts) => {
+          const last = parts.at(-1);
+          return last?.type === "text" ? [...parts.slice(0, -1), { type: "text", text: last.text.slice(0, -f.count) }] : parts;
         });
       } else if (f.type === "tool_start") editReply((parts) => [...parts, { type: "tool", id: f.id, name: f.name, args: f.args }]);
       else if (f.type === "tool_end")
