@@ -1,6 +1,7 @@
 import json
 import math
 import os
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import wraps
@@ -513,6 +514,96 @@ def history(caller: Caller, limit: int = 50) -> list[dict]:
             (caller.id, limit),
         ).fetchall()
     return [describe(r) for r in rows]
+
+
+@logged
+def again(caller: Caller, order_id: str, replace_cart: bool = False) -> dict:
+    """Puts an old order back in the cart at today's prices. Dishes this person can't have now are
+    left out and named, because a menu, a diet or an allergy may have changed since."""
+    with tx() as conn:
+        caller, _ = lock_cart(conn, caller)
+        user, old = caller.user, find(conn, caller, order_id)["snapshot"]["items"]
+        if (now := show(conn, caller)["items"]) and not replace_cart:
+            raise Rule(
+                "CART_NOT_EMPTY",
+                "Your cart already has dishes in it.",
+                would_remove=[i["name"] for i in now],
+            )
+        wanted: dict[str, int] = {}
+        for i in old:  # friends may have picked the same dish
+            wanted[i["dish_id"]] = min(MAX_QUANTITY, wanted.get(i["dish_id"], 0) + i["quantity"])
+        found = conn.execute(DISH_SQL + "WHERE d.id = ANY(%s)", (list(wanted),)).fetchall()
+        fine = []
+        for dish in found:
+            with suppress(Rule):
+                check_dish(dish, user, user["diet"], user["allergens"])
+                fine.append(dish)
+        names = {d["id"] for d in fine}
+        left_out = sorted({i["name"] for i in old if i["dish_id"] not in names})
+        if not fine:
+            raise Rule(
+                "NOTHING_LEFT",
+                "None of these dishes can be ordered now. The restaurant may be closed, or your"
+                " diet, allergies or city changed.",
+            )
+        conn.execute("DELETE FROM cart_items WHERE user_id = %s", (caller.id,))
+        for dish in fine:
+            conn.execute(
+                "INSERT INTO cart_items (user_id, dish_id, quantity) VALUES (%s, %s, %s)",
+                (caller.id, dish["id"], wanted[dish["id"]]),
+            )
+        conn.execute(
+            "UPDATE carts SET restaurant_id = %s WHERE user_id = %s",
+            (fine[0]["restaurant_id"], caller.id),
+        )
+        return {**show(conn, caller), "left_out": left_out}
+
+
+# What an assistant tried, in the user's words. The other refusals are everyday slips, like an
+# expired price, and would only hide the ones that matter.
+REFUSED = {
+    "NOT_SAFE": "Tried to add a dish that breaks a diet or an allergy",
+    "NOT_ALLOWED": "Tried something you don't let it do",
+    "BAD_CONFIRMATION": "Tried to order with a code we never gave",
+    "OUT_OF_AREA": "Tried to order from another city",
+    "DIFFERENT_RESTAURANT": "Would have emptied your cart, so it was told to ask you",
+    "TOO_LATE": "Tried to cancel after cooking started",
+    "CHANGED": "Tried to order after the price or the cart had changed",
+}
+DID = {
+    "cart_changed": "Put {quantity} × {dish} in your cart",
+    "previewed": "Checked the price, ₹{total}",
+    "asked_again": "Was told to ask you twice, ₹{total}",
+    "approval_asked": "Asked for your tap",
+    "ordered": "Ordered for ₹{total}",
+    "cancelled": "Cancelled an order",
+    "search": "Searched for food",
+}
+
+
+def activity(caller: Caller, limit: int = 30) -> list[dict]:
+    """What the user's assistants did and what was stopped, newest first."""
+    with tx() as conn:
+        rows = conn.execute(
+            "SELECT e.at, e.source, e.kind, e.data, d.name AS dish FROM events e"
+            " LEFT JOIN dishes d ON d.id = e.data->>'dish'"
+            " WHERE e.user_id = %s AND (e.kind = ANY(%s) OR e.kind = 'refused'"
+            " AND e.data->>'code' = ANY(%s))"
+            " AND e.source IN (SELECT label FROM tokens WHERE user_id = %s AND kind = 'assistant')"
+            " ORDER BY e.id DESC LIMIT %s",
+            (caller.id, list(DID), list(REFUSED), caller.id, limit),
+        ).fetchall()
+    return [
+        {
+            "at": r["at"].isoformat(),
+            "assistant": r["source"],
+            "stopped": r["kind"] == "refused",
+            "text": REFUSED[r["data"]["code"]]
+            if r["kind"] == "refused"
+            else DID[r["kind"]].format(**{**r["data"], "dish": r["dish"] or "a dish"}),
+        }
+        for r in rows
+    ]
 
 
 @logged

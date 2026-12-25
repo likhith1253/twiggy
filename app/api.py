@@ -195,6 +195,11 @@ def disconnect_assistant(token_id: str, caller: Session):
     return {"ok": True}
 
 
+@router.get("/activity")
+def activity(caller: Session):
+    return orders.activity(caller)
+
+
 @router.get("/search")
 def search(
     caller: Anyone,
@@ -260,6 +265,15 @@ def history(caller: Anyone):
 @router.get("/orders/{order_id}")
 def track(order_id: str, caller: Anyone):
     return orders.track(caller, order_id)
+
+
+class Again(BaseModel):
+    replace_cart: bool = False
+
+
+@router.post("/orders/{order_id}/again")
+def order_again(order_id: str, body: Again, caller: Session):
+    return orders.again(caller, order_id, body.replace_cart)
 
 
 @router.post("/orders/{order_id}/cancel")

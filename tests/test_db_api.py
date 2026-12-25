@@ -105,3 +105,64 @@ def test_deleting_the_account(web):
     assert TestClient(app).get("/api/orders", headers=headers).status_code == 401
     login = {"email": details["email"], "password": ME["password"]}
     assert TestClient(app).post("/api/login", json=login).status_code == 401
+
+
+def order_of(web, *dishes):
+    for dish, quantity in dishes:
+        web.post("/api/cart", json={"dish_id": dish, "quantity": quantity})
+    conf = web.post("/api/orders/preview").json()["confirmation_id"]
+    return web.post("/api/orders", json={"confirmation_id": conf}).json()["order"]["order_id"]
+
+
+def test_order_again_fills_the_cart_and_orders_nothing(web):
+    old = order_of(web, ("D0001", 2), ("D0003", 1))
+    cart = web.post(f"/api/orders/{old}/again", json={}).json()
+    assert {i["dish_id"]: i["quantity"] for i in cart["items"]} == {"D0001": 2, "D0003": 1}
+    assert cart["left_out"] == [] and len(web.get("/api/orders").json()) == 1
+
+
+def test_order_again_asks_before_emptying_a_cart(web):
+    old = order_of(web, ("D0001", 1))
+    web.post("/api/cart", json={"dish_id": "D0003"})
+    r = web.post(f"/api/orders/{old}/again", json={})
+    assert r.status_code == 409 and r.json()["code"] == "CART_NOT_EMPTY"
+    assert [i["dish_id"] for i in web.get("/api/cart").json()["items"]] == ["D0003"]
+    cart = web.post(f"/api/orders/{old}/again", json={"replace_cart": True}).json()
+    assert [i["dish_id"] for i in cart["items"]] == ["D0001"]
+
+
+def test_order_again_respects_an_allergy_added_later(web):
+    old = order_of(web, ("D0001", 1), ("D0003", 1))
+    web.patch("/api/me", json={"allergens": ["gluten"]})
+    cart = web.post(f"/api/orders/{old}/again", json={}).json()
+    assert [i["dish_id"] for i in cart["items"]] == ["D0001"] and cart["left_out"] == ["Rava Upma"]
+    web.patch("/api/me", json={"city": "Pune", "address": "1 FC Road"})
+    r = web.post(f"/api/orders/{old}/again", json={"replace_cart": True})
+    assert r.json()["code"] == "NOTHING_LEFT"
+    assert len(web.get("/api/cart").json()["items"]) == 1  # the cart was not emptied for nothing
+
+
+def test_nobody_can_repeat_someone_elses_order(web, database):
+    old = order_of(web, ("D0001", 1))
+    other = TestClient(app, base_url="https://testserver")
+    other.post("/api/signup", json={**ME, "email": f"{uuid.uuid4()}@example.com"})
+    assert other.post(f"/api/orders/{old}/again", json={}).status_code == 404
+
+
+def test_activity_shows_what_an_assistant_did_and_what_was_stopped(web):
+    web.patch("/api/me", json={"allergens": ["gluten"]})
+    made = web.post("/api/assistants", json={"label": "Claude", "permission": "cart"}).json()
+    ai = TestClient(app, headers={"Authorization": f"Bearer {made['token']}"})
+    ai.post("/api/cart", json={"dish_id": "D0003"})  # has gluten
+    ai.post("/api/cart", json={"dish_id": "D0001", "quantity": 2})
+    ai.post("/api/orders", json={"confirmation_id": "conf_made_up"})
+    web.post("/api/cart", json={"dish_id": "D0001"})  # the person's own, not listed
+    did = web.get("/api/activity").json()
+    assert [(d["assistant"], d["stopped"]) for d in did] == [
+        ("Claude", True),
+        ("Claude", False),
+        ("Claude", True),
+    ]
+    assert did[1]["text"] == "Put 2 × Mysore Masala Dosa in your cart"
+    assert "don't let it" in did[0]["text"] and "allergy" in did[2]["text"]
+    assert ai.get("/api/activity").status_code == 401
