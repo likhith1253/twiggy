@@ -216,4 +216,8 @@ if web.is_dir():
     async def page(path: str):
         if path.split("/")[0] in ("api", "mcp", "mcp-oauth", "oauth", ".well-known"):
             return JSONResponse({"code": "NOT_FOUND", "message": "No such address."}, 404)
+        if path == "manifest.webmanifest":  # lets phones install the site as an app
+            return FileResponse(web / path, media_type="application/manifest+json")
+        if path in ("icon-512.png", "icon-192.png"):
+            return FileResponse(web / path)
         return FileResponse(web / "index.html")

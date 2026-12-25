@@ -5,6 +5,7 @@ import { PassArt, PermissionFields, readPermission, slipText } from "../componen
 import { api, type Permission } from "../lib/api";
 import { useAction, useLoad } from "../lib/hooks";
 
+type Did = { at: string; assistant: string; text: string; stopped: boolean };
 type Assistant = { id: string; label: string; permission: Permission; auto_limit: number | null; created_at: string };
 
 export function Connect() {
@@ -14,6 +15,7 @@ export function Connect() {
 
 function Assistants() {
   const list = useLoad<Assistant[]>("/api/assistants");
+  const did = useLoad<Did[]>("/api/activity");
   const [made, setMade] = useState<{ label: string; token: string } | null>(null);
   const create = useAction(async (data: FormData) => {
     setMade(await api("/api/assistants", { body: { label: String(data.get("label")).trim(), ...readPermission(data) } }));
@@ -79,6 +81,26 @@ function Assistants() {
             </li>
           ))}
         </ul>
+      )}
+      {!!did.data?.length && (
+        <>
+          <h2>What they did</h2>
+          <p className="muted">The latest first. A red line is something Twiggy refused.</p>
+          <ul className="did">
+            {did.data.map((d, i) => (
+              <li key={i} className={d.stopped ? "stopped" : undefined}>
+                <b>{d.assistant}</b>
+                <span>
+                  {d.stopped && <strong>Stopped. </strong>}
+                  {d.text}
+                </span>
+                <time dateTime={d.at} className="muted">
+                  {new Date(d.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
+                </time>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

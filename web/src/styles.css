@@ -1839,6 +1839,30 @@ li.pass,
   font-stretch: 85%;
   font-weight: 800;
 }
+.did li {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 1fr) auto;
+  gap: 4px 16px;
+  padding: 10px 14px;
+  border-left: 5px solid var(--good);
+  border-bottom: 1px solid var(--edge);
+  overflow-wrap: anywhere;
+}
+.did .stopped {
+  border-left-color: var(--bad);
+}
+.did strong {
+  color: var(--bad);
+}
+@media (max-width: 640px) {
+  .did li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .did span {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
 .stubs {
   display: grid;
   gap: 12px;
