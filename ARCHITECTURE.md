@@ -93,6 +93,8 @@ Every token carries one permission, chosen by the user.
 
 An assistant can cancel only the orders it placed itself.
 
+The **AI assistants** page lists what each one did and what was stopped, such as a dish that breaks an allergy or an order with a code we never gave. It reads the same `events` table the rest of the app writes to.
+
 Tokens from `POST /api/eval/token` are `auto` with no limit, because a test script can't press Approve.
 
 ## Genie: ask or act
@@ -101,6 +103,7 @@ The model searches and fills the cart. Plain code makes the decisions that matte
 
 - **Ask** when nothing can be acted on: "make it two" with an empty cart, or "something nice" with no dish, cuisine, price or spice. One question, then decide.
 - **Act** otherwise, then show the preview and wait.
+- **It has to finish.** If a search found dishes and the model only names one, code sends it back once to add it or to ask.
 - **A yes is matched by code**, in English, Hindi or Hinglish, and the whole message has to be a yes. "Yes but make it two" is an edit.
 - **The model can't order.** It never sees `place_order`, and its token is `cart`, so the server would refuse anyway.
 - **Genie can't make up a price.** A sentence with a rupee amount that no tool or user gave is held back, and the model has to look again. A small backup model once offered a dessert that no search had returned.
@@ -180,6 +183,8 @@ erDiagram
 | Search filters in Python | The same diet and allergen function is used by search, cart and order | Checks a city's 500 dishes in memory for each search |
 | Order first, payment second | The worst failure, paid but no food ordered, can't happen | An unpaid order is collected at the door |
 | Order status worked out from the clock | No background worker, nothing lost in a restart | It is a simulation |
+| Order again fills the cart and stops there | Prices, menus and allergies change, so it needs a new preview and a new yes | One more tap |
+| Two weather services | The free one counts calls per address, and a host shares its address with other apps | Two answers to read |
 | Status pushed with SSE | One-way updates over plain HTTP | The server checks every five seconds for each open page |
 | Two MCP addresses | Some apps ignore a pasted token once a server mentions OAuth | One more address to explain |
 | Every address uses its city centre | The dataset has coordinates only for restaurants | Arrival times are the same across a city |

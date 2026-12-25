@@ -8,7 +8,7 @@ You choose what each assistant may do: fill your cart, order after you tap appro
 
 Live at **https://twiggy-lvne.onrender.com**
 
-**Web app:** press **Try the demo**. It makes a fresh account, so there is no password to share. Signing up with any email works too.
+**Web app:** press **Try the demo**. It makes a fresh account, so there is no password to share. Signing up with any email works too, and so does Continue with Google.
 
 **From your own assistant:** get a token, then add the server.
 
@@ -56,6 +56,7 @@ This token can order without a tap, so that a test script can finish an order. T
 | G1 | Streaming replies with every tool call shown | Done |
 | G2 | Remembers allergies and your usual dishes | Done |
 | G3 | Live order tracking, pushed to the page | Done |
+| Extra | A log of what each assistant did and what Twiggy stopped, order again, installs on a phone like an app | Done |
 | Extra | Online payment with a test bank, refunds, Continue with Google | Done |
 | Extra | Hands-free voice in Hindi, English or both, replies in English or Hinglish, group orders, weather and time suggestions, insights | Done |
 
