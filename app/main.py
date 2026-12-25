@@ -18,7 +18,7 @@ from starlette.routing import Route
 
 from . import genie, google, groups, insights, mcp_server, oauth, voice
 from .api import router
-from .db import Rule, tx
+from .db import Rule, pool, tx
 from .limits import RateLimit
 
 logger = logging.getLogger("twiggy.requests")
@@ -42,6 +42,7 @@ async def stay_awake():
 async def lifespan(app: FastAPI):
     async with mcp_server.mcp.run(), oauth.mcp.run():
         awake = asyncio.create_task(stay_awake())
+        pool()  # starts connecting now, so the first visitor after a deploy doesn't wait for it
         yield
         awake.cancel()
 

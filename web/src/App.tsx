@@ -5,7 +5,7 @@ import { Leave } from "./components/leave";
 import { api, ApiError, messageOf, type User } from "./lib/api";
 import { forgetGroup } from "./lib/cart";
 import { isGuest } from "./lib/guest";
-import { usePath } from "./lib/hooks";
+import { patient, usePath } from "./lib/hooks";
 import { skyPaint, useSky } from "./lib/sky";
 import { match, type Route } from "./lib/router";
 import { AuthCard, Landing } from "./pages/Landing";
@@ -87,7 +87,7 @@ export default function App() {
   async function loadUser() {
     setError("");
     try {
-      setUser(await api<User>("/api/me"));
+      setUser(await patient<User>("/api/me"));
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) setUser(null);
       else setError(messageOf(e));

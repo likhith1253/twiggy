@@ -29,13 +29,25 @@ export function useMedia(query: string) {
   );
 }
 
+/** After a quiet spell the database needs some seconds to wake up, so 503 is asked again. */
+export async function patient<T>(path: string, member?: string): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await api<T>(path, { member });
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 503 || tries === 2) throw e;
+      await new Promise((done) => setTimeout(done, 2000));
+    }
+  }
+}
+
 /** Loads JSON once per path. `path` may be null to wait. */
 export function useLoad<T>(path: string | null, member?: string) {
   const [state, setState] = useState<{ data?: T; error?: string; status?: number }>({});
   const load = useCallback(async () => {
     if (!path) return;
     try {
-      setState({ data: await api<T>(path, { member }) });
+      setState({ data: await patient<T>(path, member) });
     } catch (e) {
       setState({ error: messageOf(e), status: e instanceof ApiError ? e.status : 0 });
     }
