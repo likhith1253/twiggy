@@ -383,7 +383,7 @@ def test_yes_confirms_a_review_opened_from_the_cart(user, dosas):
 
 def test_the_usual_budget_is_not_a_price_limit(user, model):
     search = [("search_restaurants", {"max_price": 500, "min_spice": 1})]
-    model(search, "Here you go.", search, "Here you go.")
+    model(search, "Which one?", search, "Which one?")
     me = user(budget=500)
     assert me.say("a spicy dosa")["tool_start"]["args"] == {"min_spice": 3}
     # Phones type this apostrophe.
@@ -402,6 +402,27 @@ def test_saying_added_without_adding_is_corrected(user, model):
     me = user()
     me.say("get me a masala dosa")
     assert "isn't in your cart" in me.text and me.get("cart")["items"] == []
+
+
+def test_naming_a_dish_and_stopping_gets_one_push(user, model):
+    search = [("search_restaurants", {"query": "masala dosa"})]
+    add = [("add_to_cart", {"dish_id": DOSA})]
+    seen = model(search, "The masala dosa is a good one.", add, "Added it.")
+    me = user()
+    got = me.say("gluten free south indian food")
+    assert "Add the best match" in seen[2][0][-1]["content"]
+    assert got["preview"]["preview"]["total"] == 343
+    assert "one.Added" not in me.text
+
+    seen.clear()
+    model(search, "The masala dosa is a good one.")  # it stops again: no endless loop
+    user().say("gluten free south indian food")
+    assert len(seen) == 3
+    for only_asking in ("which dosa is best?", "show me a masala dosa"):
+        seen.clear()
+        model(search, "The masala dosa is a good one.")
+        user().say(only_asking)
+        assert len(seen) == 2
 
 
 def other_dish():

@@ -792,7 +792,7 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
         for t in (await client.list_tools()).tools
         if t.name in SHOWN and not (t.name == "add_to_cart" and only_show(turn.message))
     ]
-    corrected = repriced = False
+    corrected = repriced = pushed = False
     for _ in range(MAX_STEPS):
         # Once the cart changed, a preview follows, so the model's own questions are dropped.
         live = not turn.changed
@@ -831,6 +831,13 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
             messages.append({"role": "assistant", "content": said})
             messages.append({"role": "user", "content": MADE_UP})
             continue
+        if not (event["tool_calls"] or pushed or corrected) and stopped_short(turn, event["text"]):
+            pushed = True
+            if turn.text:
+                turn.write(" ")
+            messages.append({"role": "assistant", "content": said})
+            messages.append({"role": "user", "content": FINISH})
+            continue
         if not event["tool_calls"]:
             turn.asked = live and not invented and "?" in event["text"]
             if corrected and not turn.changed:
@@ -851,6 +858,21 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
         if turn.checkout:
             return
     turn.say("lost")
+
+
+FINISH = (
+    "The user asked for food and the cart is still empty. Add the best match from the search now,"
+    " or ask one short question if you can't tell what they want. Don't repeat what you said."
+)
+
+
+def stopped_short(turn: Turn, text: str) -> bool:
+    """The model found dishes for "jain food, gluten free", named one, and left it at that."""
+    return (
+        re.search(r'"D\d{4} ', turn.found) is not None
+        and not (turn.lines or turn.changed or "?" in text or "?" in turn.message)
+        and not only_show(turn.message)
+    )
 
 
 MADE_UP = (
