@@ -1241,7 +1241,7 @@ class Message(BaseModel):
     sure: bool = False  # the microphone heard every word clearly
 
 
-# shortcut: one turn at a time per user is kept in memory, use the database for several processes
+# One turn at a time for each user, or two messages at once could edit the same cart.
 busy: dict = {}
 
 

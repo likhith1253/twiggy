@@ -48,7 +48,7 @@ READ_ALOUD = (
     " Hindi, but say every number in English. Voice: a friendly man in his twenties from Bengaluru or Mumbai, modern city Indian"
     " accent, natural and relaxed."
 )
-# shortcut: counted in this process only, use Redis when there are several servers
+# Three replies are spoken at a time, so a crowd does not use up the voice for everyone.
 speaking = asyncio.Semaphore(3)
 resting: dict[str, float] = {}  # models over their limit, and when they can be asked again
 

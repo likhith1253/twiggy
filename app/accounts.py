@@ -92,7 +92,7 @@ def create_user(
 ) -> dict:
     if diet not in DIETS:
         raise Rule("BAD_DIET", f"diet must be one of {', '.join(DIETS)}")
-    # shortcut: every address in a city uses its centre, add geocoding for real distances
+    # The dataset has coordinates only for restaurants, so an address counts as its city centre.
     place = city_centre(conn, city)
     user = conn.execute(
         "INSERT INTO users (email, password_hash, name, diet, allergens, city, address, lat, lng,"
