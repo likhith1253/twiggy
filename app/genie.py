@@ -28,7 +28,7 @@ from .db import Rule, digest, log, tx
 from .insights import usual, weather_now
 from .mcp_server import storable
 from .policy import expand, lookup, problems
-from .roman import digits, roman
+from .roman import digits, roman, speakable
 
 router = APIRouter(prefix="/api/chat")
 logger = logging.getLogger(__name__)
@@ -841,32 +841,36 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
         if t.name in SHOWN and not (t.name == "add_to_cart" and only_show(turn.message))
     ]
     corrected = repriced = pushed = False
+    here, elsewhere = await run_in_threadpool(menu_names, turn.caller.user["city"])
+
+    def fine(sentence: str) -> bool:
+        return prices(sentence) <= real and not made_up(sentence, here + told, elsewhere)
+
     for _ in range(MAX_STEPS):
         # Once the cart changed, a preview follows, so the model's own questions are dropped.
         live = not turn.changed
         before = turn.text, copy.deepcopy(turn.parts)
         real, held, invented = known_prices(messages), "", False
+        told = " ".join(m["content"] or "" for m in messages if m["role"] != "assistant")
+        told = f"{told} {roman(told)}".lower()
         async for event in llm.stream(messages, tools):
             if event["type"] == "rewind":
                 turn.take_back(before)
                 held, invented = "", False
             if event["type"] == "text" and live and not corrected and not invented:
-                # A sentence is shown once it is complete and its prices are known to be real.
+                # A sentence is shown once it is complete and its dishes and prices are real.
                 *ready, held = re.split(r"(?<=[.!?।\n])(?<!Rs\.)(?=\s)", held + event["delta"])
                 for sentence in ready:
-                    if invented := not prices(sentence) <= real:
+                    if invented := not fine(sentence):
                         break
                     turn.write(LEAK.sub("", sentence))
-        if held and not invented:
-            if invented := not prices(held) <= real:
-                pass
-            else:
-                turn.write(LEAK.sub("", held))
+        if held and not invented and not (invented := not fine(held)):
+            turn.write(LEAK.sub("", held))
         # An invented price must not reach the messages, or it would look real next time.
         said = RUPEES.sub("₹?", event["text"]) if invented else event["text"]
         turn.usage.append({k: event[k] for k in ("provider", "model", "usage")})
         if event["text"] and not live and not corrected:
-            turn.write(only_facts(event["text"], real))
+            turn.write(only_facts(event["text"], fine))
         if not (event["tool_calls"] or turn.changed or corrected) and false_claim(
             turn, event["text"]
         ):
@@ -938,9 +942,36 @@ def stopped_short(turn: Turn, text: str) -> bool:
 
 
 MADE_UP = (
-    "No tool returned that price, so the user didn't see that part. Only name dishes from a search"
+    "No tool returned that dish or price, so the user didn't see that part. Only name dishes from a search"
     " result. Search again with fewer filters, or tell them nothing fits and ask what to change."
 )
+
+
+# Dishes that models like to offer when a search finds nothing. No kitchen here makes most of them.
+OFFERED = re.compile(
+    r"\b(biryani|pula[ov]|pilaf|momo|samosa|naan|roti|kulfi|jalebi|rajma|uttapam|poha|sandwich"
+    r"|burger|pizza|pasta|kheer|halwa|ladd?oo|barfi|kofta|korma|tikki|soup|spring roll|lassi|raita"
+    r"|ice ?cream|shawarma|kebab|haleem|pongal|appam|dhokla|risotto|taco|falooda|payasam|kachori"
+    r"|wrap|chow ?mein|gobi|bhindi|dosa|idli|vada|paratha|thali|noodles|paneer tikka masala)(?:e?s)?\b"
+)
+
+
+def menu_names(city: str) -> tuple[str, set[str]]:
+    """What is cooked in this city, and the dishes that only other cities have."""
+    names = {
+        where: {d["name"].split(" (")[0].lower() for d in dishes}
+        for where, dishes in catalogue()["cities"].items()
+    }
+    here = names.get(city, set())
+    return " ".join(here) + " ", set().union(*names.values()) - here
+
+
+def made_up(text: str, known: str, elsewhere: set[str]) -> bool:
+    """Names a dish that isn't on a menu here and that neither the user nor a tool mentioned."""
+    text = text.lower()
+    return any(
+        f not in known for f in [*OFFERED.findall(text), *(n for n in elsewhere if n in text)]
+    )
 
 
 RUPEES = re.compile(r"(?:₹|\brs\.?|\binr)\s*(\d[\d,]{0,8})", re.IGNORECASE)
@@ -1005,16 +1036,14 @@ LEAK = re.compile(
 )
 
 
-def only_facts(text: str, real: set[int]) -> str:
+def only_facts(text: str, fine) -> str:
     """Leaves out questions, since the preview asks the only one that matters, any sentence that
-    calls a dish safe, since menus can be wrong, and any with a price nobody gave."""
+    calls a dish safe, since menus can be wrong, and any with a made up dish or price."""
     sentences = re.split(r"(?<=[.!?।\n])\s+", LEAK.sub("", text))
     return " ".join(
         s
         for s in sentences
-        if not s.endswith("?")
-        and not re.search(r"\bsafe\b", s, re.IGNORECASE)
-        and prices(s) <= real
+        if not s.endswith("?") and not re.search(r"\bsafe\b", s, re.IGNORECASE) and fine(s)
     )
 
 
@@ -1266,7 +1295,7 @@ async def run(caller: Caller, body: Message, emit) -> None:
                 "id": turn.id,
                 "line": turn.line,
                 "hindi": turn.hindi,
-                "aloud": in_language(turn.record(), turn.voice_hindi),
+                "aloud": speakable(in_language(turn.record(), turn.voice_hindi)),
             }
         )
         emit(None)
@@ -1336,7 +1365,7 @@ def conversation(caller: Session, reply: Literal["en", "hi"] | None = None):
 
 HINGLISH = (
     "Hinglish: everyday Hindi written in English letters, the way friends in Indian cities text on"
-    " WhatsApp. Never use Hindi script"
+    " WhatsApp, with numbers as digits. Never use Hindi script"
 )
 
 
@@ -1409,7 +1438,7 @@ async def aloud(caller: Caller, reply_id: str) -> str:
     if last.get("id") != reply_id or not last["text"].strip():
         raise Rule("NOT_FOUND", "There is nothing to read.")
     await fill([last], last["spoke_hindi"])
-    return in_language(last, last["spoke_hindi"]).strip()
+    return speakable(in_language(last, last["spoke_hindi"]).strip())
 
 
 class Language(BaseModel):

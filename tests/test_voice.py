@@ -7,6 +7,7 @@ from array import array
 import pytest
 
 from app import genie, voice
+from app.roman import speakable, spelled
 
 
 def heard(*parts):
@@ -51,8 +52,22 @@ def test_a_hum_is_not_speech():
 
 
 def test_text_is_made_easy_to_read_aloud():
-    text = voice.speakable("**2 x Dosa** from R1: ₹1,272, about 19 min. Shall I?")
-    assert text == "2 Dosa from R1: 1,272 rupees, about 19 minutes. Shall I?"
+    text = speakable("**2 x Dosa** from R1: ₹1,272, about 19 min. Rated 4.5, spice 3/5. Shall I?")
+    assert text == (
+        "two Dosa from R1: one thousand two hundred seventy two rupees, about nineteen minutes."
+        " Rated four point five, spice three out of five. Shall I?"
+    )
+    assert (
+        speakable("₹92 lagenge, 31 minute mein")
+        == "ninety two rupees lagenge, thirty one minute mein"
+    )
+    assert [spelled(n) for n in (0, 20, 100, 816, 2000)] == [
+        "zero",
+        "twenty",
+        "one hundred",
+        "eight hundred sixteen",
+        "two thousand",
+    ]
 
 
 def test_a_voice_that_leaves_the_text_is_noticed():

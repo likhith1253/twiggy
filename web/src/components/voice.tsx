@@ -21,7 +21,7 @@ const PATIENCE = 5000; // ms that someone still talking, or a noisy room, may ho
 const REMEMBER = "twiggy-voice";
 const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms));
 
-type Live = { over: boolean; stop: AbortController; stream?: MediaStream; ctx?: AudioContext; release?: () => void };
+type Live = { over: boolean; stop: AbortController; stream?: MediaStream; ctx?: AudioContext; speaker?: AudioContext; release?: () => void };
 type Page = {
   busy: () => boolean;
   /** The order on the screen. Taken when someone starts to speak, so a late yes can't mean a newer one. */
@@ -47,6 +47,7 @@ export function useVoice(page: Page) {
       v.stop.abort();
       v.stream?.getTracks().forEach((t) => t.stop());
       void v.ctx?.close();
+      void v.speaker?.close();
       v.release?.();
       if ("speechSynthesis" in window) speechSynthesis.cancel();
     }
@@ -73,8 +74,9 @@ export function useVoice(page: Page) {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       v.stream = stream;
       v.ctx = new AudioContext();
+      v.speaker = new AudioContext(); // apart from the mic's, so that Genie can pause and still hear
       // Before the first tap on a page, browsers may keep sound switched off.
-      await Promise.race([v.ctx.resume(), sleep(1000)]);
+      await Promise.race([Promise.all([v.ctx.resume(), v.speaker.resume()]), sleep(1000)]);
       if (v.over) {
         stream.getTracks().forEach((t) => t.stop());
         v.release?.();
@@ -113,13 +115,24 @@ export function useVoice(page: Page) {
       if (next) {
         reply.current = null;
         setState("speaking");
-        await play(v, next);
+      }
+      const talk = next && play(v, next);
+      const finish = async () => {
+        if (!talk) return;
+        if (!v.over) setState("speaking");
+        talk.pause(false);
+        await talk.done;
         await sleep(350); // the room's echo of the last word
+      };
+      // The mic also hears while Genie works, so "...and no paneer" after a pause isn't lost. While
+      // Genie speaks the browser takes its voice out of the sound, and whoever cuts in is heard.
+      let got = talk
+        ? await record(v, meter, () => (talk.pause(true), setState("hearing")), () => talk.deaf, () => undefined, true)
+        : await hear(() => !!reply.current);
+      if (v.over || !got || (talk && got === "quiet")) {
+        await finish();
         continue;
       }
-      // The mic also hears while Genie works, so "...and no paneer" after a pause isn't lost.
-      let got = await hear(() => !!reply.current);
-      if (v.over || !got) continue;
       if (got === "quiet") return stop("The mic went off after two quiet minutes. Tap it to talk.");
       const { card } = got;
       const parts: Heard[] = [];
@@ -146,10 +159,18 @@ export function useVoice(page: Page) {
         setNote(messageOf(e));
         await sleep(4000);
         setNote("");
+        await finish();
         continue;
       }
       if (v.over) return;
       const said = parts.filter((p) => p.text);
+      if (talk) {
+        if (!said.length || echoes(said.map((p) => p.shown).join(" "), next.aloud)) {
+          await finish();
+          continue;
+        }
+        talk.stop();
+      }
       if (!said.length) {
         // A noisy room must not use up everyone's voice quota.
         if (now.current.busy() || reply.current) continue;
@@ -209,8 +230,15 @@ export function useVoice(page: Page) {
   };
 }
 
+const plain = (text: string) => ` ${text.toLowerCase().match(/[\p{L}\p{M}\d]+/gu)?.join(" ") ?? ""} `;
+
+/** Four or more words exactly as Genie is saying them: the mic heard the speaker, not a person. */
+const echoes = (heard: string, aloud: string) => plain(heard).trim().split(" ").length > 3 && plain(aloud).includes(plain(heard));
+
 /** Records until the person has finished a sentence. Null when something else happened first. */
-async function record(v: Live, meter: AnalyserNode, onSpeech: () => void, interrupted: () => boolean, card: () => string | undefined) {
+async function record(v: Live, meter: AnalyserNode, onSpeech: () => void, interrupted: () => boolean, card: () => string | undefined, overGenie = false) {
+  // What is left of Genie's own voice is a few short, soft clicks (measured on a laptop: 0.03 at most).
+  const [least, soft, silence] = overGenie ? [300, 0.02, 2000] : [200, 0.01, 6000];
   const type = ["audio/webm;codecs=opus", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
   const wave = new Float32Array(meter.fftSize);
   const began = performance.now();
@@ -234,22 +262,22 @@ async function record(v: Live, meter: AnalyserNode, onSpeech: () => void, interr
       else if (!voiced || performance.now() - (due ||= performance.now()) > PATIENCE) break;
       meter.getFloatTimeDomainData(wave);
       const loudness = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length);
-      const loud = loudness > Math.max(0.01, floor * 2.5);
+      const loud = loudness > Math.max(voiced < least ? soft : 0.01, floor * 2.5);
       // Follows the background: down at once, up slowly, so speech doesn't count as background.
       floor = loudness < floor ? loudness : Math.min(floor * 1.01, loudness);
       const time = performance.now();
       if (loud) {
         voiced += STEP;
         last = time;
-      } else if (voiced < 200 && time - last > 600) voiced = 0; // a click or a cough
-      if (voiced >= 200 && order === undefined) {
+      } else if (voiced < least && time - last > 600) voiced = 0; // a click or a cough
+      if (voiced >= least && order === undefined) {
         order = card() ?? "";
         onSpeech();
       }
       // With an order waiting, give people time for "yes... no, make it two".
-      if (voiced >= 200 && time - last > (order ? 1600 : 1000)) result = "done";
-      else if (voiced >= 200 && time - from > 20_000) result = "done";
-      else if (voiced < 200 && !loud && time - from > 6000) result = "again"; // drops the silence so far
+      if (voiced >= least && time - last > (order ? 1600 : 1000)) result = "done";
+      else if (voiced >= least && time - from > 20_000) result = "done";
+      else if (voiced < least && !loud && time - from > silence) result = "again"; // drops the silence so far
     }
     if (recorder.state !== "inactive") recorder.stop();
     await Promise.race([ended, sleep(1000)]);
@@ -259,16 +287,36 @@ async function record(v: Live, meter: AnalyserNode, onSpeech: () => void, interr
   }
 }
 
-/** Genie's own voice, or the browser's when that one is busy or breaks off. */
-async function play(v: Live, reply: Reply) {
-  const ctx = v.ctx!;
+/** Genie's own voice, or the browser's when that one is busy or breaks off. `deaf` means that nobody
+ * can cut in: it is over, or the browser's voice speaks, which stays in the mic's sound. */
+function play(v: Live, reply: Reply) {
+  const quit = new AbortController();
+  const talk = {
+    deaf: false,
+    paused: false,
+    done: Promise.resolve(),
+    pause(on: boolean) {
+      talk.paused = on;
+      if (!v.over) void (on ? v.speaker!.suspend() : v.speaker!.resume());
+    },
+    stop() {
+      quit.abort();
+      talk.pause(false);
+    },
+  };
+  talk.done = speak(v, reply, talk, quit.signal).finally(() => (talk.deaf = true));
+  return talk;
+}
+
+async function speak(v: Live, reply: Reply, talk: { deaf: boolean; paused: boolean }, quit: AbortSignal) {
+  const ctx = v.speaker!;
   const out = ctx.createGain();
   out.connect(ctx.destination);
   try {
     if (!reply.id) throw new Error("not a saved reply");
     const slow = new AbortController();
     const timer = setTimeout(() => slow.abort(), 9000);
-    const r = await request("/api/speak", { body: { reply: reply.id }, signal: AbortSignal.any([v.stop.signal, slow.signal]) });
+    const r = await request("/api/speak", { body: { reply: reply.id }, signal: AbortSignal.any([v.stop.signal, quit, slow.signal]) });
     clearTimeout(timer);
     const reader = r.body!.getReader();
     let end = 0;
@@ -293,12 +341,18 @@ async function play(v: Live, reply: Reply) {
       end += sound.duration;
     }
     // Until the speaker is done, not the download, or the mic would hear Genie's own question.
-    const limit = performance.now() + (end - ctx.currentTime) * 1000 + 2000;
-    while (!v.over && ctx.currentTime < end + (ctx.outputLatency || 0) && performance.now() < limit) await sleep(50);
+    let left = (end - ctx.currentTime) * 1000 + 2000;
+    while (!v.over && !quit.aborted && ctx.currentTime < end + (ctx.outputLatency || 0) && left > 0) {
+      await sleep(50);
+      if (!talk.paused) left -= 50;
+    }
   } catch {
     out.disconnect();
-    if (!v.over) await browserVoice(reply.aloud);
+    if (v.over || quit.aborted) return;
+    talk.deaf = true;
+    await browserVoice(reply.aloud);
   }
+  out.disconnect();
 }
 
 if ("speechSynthesis" in window) speechSynthesis.getVoices(); // the list loads after the first call

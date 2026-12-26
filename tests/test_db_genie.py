@@ -637,6 +637,13 @@ def test_adding_something_else_keeps_the_first_dish(user, model):
     assert [i["dish_id"] for i in me.get("cart")["items"]] == [DOSA]
 
 
+def test_a_dish_nobody_cooks_here_is_never_offered(user, model):
+    model("No biryani here. How about a veg pulao?", "No biryani here. How about a Masala Dosa?")
+    me = user()
+    me.say("veg biryani please")
+    assert "pulao" not in me.text and "Masala Dosa?" in me.text
+
+
 def test_made_up_dish_is_never_shown(user, model):
     seen = model(
         [("search_restaurants", {"query": "gulab jamun", "cuisine": "nonveg"})],
@@ -772,7 +779,7 @@ def test_only_the_last_reply_is_read_and_only_to_its_owner(user, model, monkeypa
     new = u.say("masala dosa")["done"]["id"]
     speak = lambda who, reply: who.http.post("/api/speak", json={"reply": reply})
     assert speak(u, new).content == b"abcd"
-    assert "343 rupees" in read[0] and "₹" not in read[0]
+    assert "three hundred forty three rupees" in read[0] and "₹" not in read[0]
     assert speak(u, old).status_code == 404 and speak(other, new).status_code == 404
 
 

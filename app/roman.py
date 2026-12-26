@@ -84,3 +84,31 @@ def word(letters: str) -> str:
             sounds[i][1] = "" if silent and i > 0 else "a"
     out = "".join(consonant + vowel for consonant, vowel, _ in sounds)
     return re.sub(r"ee$", "i", re.sub(r"an$", "aan", out) if letters[-2:-1] == "ा" else out)
+
+
+ONES = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
+    " sixteen seventeen eighteen nineteen"
+).split()
+ROUND = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+
+
+def spelled(n: int) -> str:
+    """272 is "two hundred seventy two"."""
+    if n < 20:
+        return ONES[n]
+    if n < 100:
+        return ROUND[n // 10 - 2] + (f" {ONES[n % 10]}" if n % 10 else "")
+    size, name = (1000, "thousand") if n >= 1000 else (100, "hundred")
+    return f"{spelled(n // size)} {name}" + (f" {spelled(n % size)}" if n % size else "")
+
+
+def speakable(text: str) -> str:
+    """For the voice. Numbers become English words, or a Hindi voice says "ikattis" for 31."""
+    text = re.sub(r"₹ ?([\d,]*\d)", r"\1 rupees", text.replace("**", ""))
+    text = re.sub(r"\b(\d+) x ", r"\1 ", text)
+    text = re.sub(r"\b(\d)/(\d)\b", r"\1 out of \2", text)
+    text = re.sub(r"(?<=\d),(?=\d{2})", "", text)
+    text = re.sub(r"(?<=\d)\.(\d)\b", lambda m: f" point {ONES[int(m[1])]}", text)
+    text = re.sub(r"(?<![\w-])\d{1,6}(?![\d])", lambda m: spelled(int(m[0])), text)
+    return re.sub(r"\bmin\b", "minutes", text)

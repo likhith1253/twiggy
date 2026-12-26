@@ -356,7 +356,15 @@ def test_the_screen_gets_only_dishes_that_fit():
 
 def test_never_calls_a_dish_safe():
     text = "I picked the Chettinad Chicken. It is safe for your allergy. Want more?"
-    assert genie.only_facts(text, set()) == "I picked the Chettinad Chicken."
+    assert genie.only_facts(text, lambda s: True) == "I picked the Chettinad Chicken."
+
+
+def test_only_dishes_from_the_menu():
+    known, elsewhere = "masala dosa veg thali show me jeera rice", {"mutton biryani", "fish fry"}
+    for fine in ("Masala Dosa it is.", "How about a veg thali or jeera rice?", "Nothing fits."):
+        assert not genie.made_up(fine, known, elsewhere), fine
+    for wrong in ("How about a veg pulao?", "Try the Mutton Biryani.", "There is fish fry too."):
+        assert genie.made_up(wrong, known, elsewhere), wrong
 
 
 def test_only_known_prices():
@@ -386,8 +394,11 @@ def test_limits_in_hindi_script():
 
 def test_a_model_thinking_aloud_is_not_shown():
     text = "Mas Mas\nWe need proper response.Masala Dosa add ho gaya. Lagbhag 19 min."
-    assert genie.only_facts(text, set()) == "Masala Dosa add ho gaya. Lagbhag 19 min."
-    assert genie.only_facts("We need your address first.", set()) == "We need your address first."
+    assert genie.only_facts(text, lambda s: True) == "Masala Dosa add ho gaya. Lagbhag 19 min."
+    assert (
+        genie.only_facts("We need your address first.", lambda s: True)
+        == "We need your address first."
+    )
 
 
 def test_replies_have_no_signs_nobody_says():
