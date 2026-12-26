@@ -105,7 +105,8 @@ def spelled(n: int) -> str:
 
 def speakable(text: str) -> str:
     """For the voice. Numbers become English words, or a Hindi voice says "ikattis" for 31."""
-    text = re.sub(r"₹ ?([\d,]*\d)", r"\1 rupees", text.replace("**", ""))
+    text = re.sub(r"^\s*Toh ", "", text.replace("**", ""))  # as a first word the voice hums it
+    text = re.sub(r"₹ ?([\d,]*\d)", r"\1 rupees", text)
     text = re.sub(r"\b(\d+) x ", r"\1 ", text)
     text = re.sub(r"\b(\d)/(\d)\b", r"\1 out of \2", text)
     text = re.sub(r"(?<=\d),(?=\d{2})", "", text)

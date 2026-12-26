@@ -58,7 +58,7 @@ def test_text_is_made_easy_to_read_aloud():
         " Rated four point five, spice three out of five. Shall I?"
     )
     assert (
-        speakable("₹92 lagenge, 31 minute mein")
+        speakable("Toh ₹92 lagenge, 31 minute mein")
         == "ninety two rupees lagenge, thirty one minute mein"
     )
     assert [spelled(n) for n in (0, 20, 100, 816, 2000)] == [
