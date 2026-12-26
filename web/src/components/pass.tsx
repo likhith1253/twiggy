@@ -4,7 +4,7 @@ import type { Permission } from "../lib/api";
 export const SLIPS: Record<Permission, [string, string]> = {
   cart: ["Fill my cart only", "It can search and add dishes. It can't place an order."],
   tap: ["Order after I tap approve", "Every order waits for you to press Approve here on Twiggy."],
-  auto: ["Order alone, up to a daily limit", "It can order without asking until the limit is used up. After that, you approve."],
+  auto: ["Order alone, within my budget", "You set the amount for a day. It orders without asking until that is used up, then it needs your approval."],
 };
 export function slipText(permission: Permission, limit: number | null) {
   if (permission !== "auto") return SLIPS[permission][0];
@@ -87,8 +87,8 @@ export function PermissionFields() {
           </label>
           {kind === "auto" && permission === "auto" && (
             <label className="field limit">
-              Daily limit (₹)
-              <input name="auto_limit" type="number" inputMode="numeric" min={1} max={100000} required defaultValue={500} />
+              Budget for a day (₹)
+              <input name="auto_limit" type="number" inputMode="numeric" min={1} max={100000} required defaultValue={300} />
             </label>
           )}
         </div>

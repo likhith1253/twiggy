@@ -89,7 +89,7 @@ Every token carries one permission, chosen by the user.
 |---|---|
 | `cart` | Search and fill the cart |
 | `tap` (default) | Order after the user approves that exact order on Twiggy |
-| `auto` | Order alone, up to an optional daily limit. The limit is per day so a big order can't be split |
+| `auto` | Order alone within the user's own budget, then ask. The budget is per day so a big order can't be split |
 
 An assistant can cancel only the orders it placed itself.
 

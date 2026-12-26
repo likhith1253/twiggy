@@ -295,7 +295,10 @@ def needs_tap(conn, caller: Caller, total: int) -> str | None:
             (caller.token_id,),
         ).fetchone()["s"]
         if spent + total > caller.auto_limit:
-            return f"This assistant may spend ₹{caller.auto_limit} a day and has used ₹{spent}."
+            return (
+                f"The user lets this assistant spend ₹{caller.auto_limit} a day without asking."
+                f" It has used ₹{spent}, and this order is ₹{total}."
+            )
     return None
 
 
