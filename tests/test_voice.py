@@ -1,6 +1,8 @@
 """What the microphone heard, and what the voice may say. Both services are faked."""
 
 import asyncio
+import math
+from array import array
 
 import pytest
 
@@ -31,6 +33,21 @@ def test_noise_is_not_speech_and_mumbling_is_not_sure(parts, wanted):
 
 def test_the_hint_can_never_be_a_yes():
     assert not any(genie.is_yes(part) for part in voice.HINT.replace("।", ".").split("."))
+
+
+def test_a_hum_is_not_speech():
+    def tone(seconds, pause=0, volume=6000):
+        """220 Hz, silent for the last part of every second."""
+        n = int(seconds * 24000)
+        on = (1 - pause) * 24000
+        wave = (volume * math.sin(i * 0.0576) * (i % 24000 < on) for i in range(n))
+        return array("h", map(int, wave)).tobytes()
+
+    assert voice.humming(tone(2))
+    assert voice.humming(tone(1, pause=0.2) + tone(2) + b"x")  # a piece may end inside a sample
+    assert not voice.humming(tone(1))  # a long "haan" is fine
+    assert not voice.humming(tone(3, pause=0.15))
+    assert not voice.humming(tone(3, volume=0))
 
 
 def test_text_is_made_easy_to_read_aloud():

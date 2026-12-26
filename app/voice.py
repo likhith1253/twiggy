@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import time
+from array import array
 from contextlib import suppress
 
 import httpx
@@ -164,8 +165,18 @@ NUMBER = re.compile(
 )
 
 
+def humming(sound: bytes) -> bool:
+    """The voice once held "ooo" for 20 seconds. Speech has a pause every second, a hum has none."""
+    end = len(sound) // 2 * 2
+    if end < 72_000:  # 1.5 seconds
+        return False
+    samples = array("h", sound[end - 72_000 : end])
+    levels = [sum(map(abs, samples[i : i + 1200 : 8])) for i in range(0, len(samples), 1200)]
+    return min(levels) > 0.4 * max(levels) > 10_000  # so silence is no hum
+
+
 async def read_aloud(model: str, text: str):
-    """24 kHz, 16 bit, mono sound as it is made. Raises if the voice says something else."""
+    """24 kHz, 16 bit, mono sound as it is made. Raises if the voice says something else or hums."""
     setup = {
         "model": f"models/{model}",
         "generationConfig": {
@@ -183,7 +194,7 @@ async def read_aloud(model: str, text: str):
         await voice.send(json.dumps({"setup": setup}))
         await asyncio.wait_for(voice.recv(), 6)
         await voice.send(json.dumps({"realtimeInput": {"text": f"<say>{text}</say>"}}))
-        said = ""
+        said, heard = "", bytearray()
         while True:
             message = json.loads(await asyncio.wait_for(voice.recv(), 8))
             content = message.get("serverContent") or {}
@@ -192,7 +203,11 @@ async def read_aloud(model: str, text: str):
                 raise ValueError("the voice left the text")
             for part in (content.get("modelTurn") or {}).get("parts", []):
                 if "inlineData" in part:
-                    yield base64.b64decode(part["inlineData"]["data"])
+                    piece = base64.b64decode(part["inlineData"]["data"])
+                    heard += piece
+                    if humming(heard):
+                        raise ValueError("the voice got stuck")
+                    yield piece
             if content.get("turnComplete"):
                 return
 
