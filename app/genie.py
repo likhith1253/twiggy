@@ -278,7 +278,7 @@ FOOD = bag(
 VAGUE = FOOD | bag(
     "nice good tasty yummy delicious great best me i im am a an some to for please pls order get"
     " want would like the can could you feeling very really today tonight now ko mujhe acha accha"
-    " achha badhiya mast chahiye mangwao mangao mangwa do de lagi hai hu hoon main bhai yaar"
+    " achha achchha badhiya mast chahiye mangwao mangao mangwa do de lagi hai hu hoon main bhai yaar"
 )
 
 
@@ -332,7 +332,7 @@ def only_show(text: str) -> bool:
 def question(text: str, cart_is_empty: bool) -> str | None:
     """Ask or act? The question to ask when the message can't be acted on, or None to act.
     Any word we don't know counts as a real request, and then the model decides."""
-    words = set(plain(text).split())
+    words = set(plain(roman(text)).split())
     numbers = {w for w in words if w.isdigit()}
     if cart_is_empty and words <= EDIT | numbers and words & (MORE | numbers):
         return "ask_dish"

@@ -99,6 +99,8 @@ def test_not_a_no(text):
         ("I'm hungry", True, "ask_mood"),
         ("kuch acha mangwao", True, "ask_mood"),
         ("mujhe bhook lagi hai", True, "ask_mood"),
+        ("मुझे भूख लगी है।", True, "ask_mood"),
+        ("मुझे कुछ स्पाइसी खाना है।", True, None),
         ("get me a light jain lunch", True, None),
         ("something spicy", True, None),
         ("something under 200", True, None),
