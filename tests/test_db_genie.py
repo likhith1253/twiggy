@@ -450,6 +450,43 @@ def test_a_filled_cart_gets_its_bill_when_the_models_run_out(user, model):
     assert ("preview" in got) == (len(me.http.get("/api/cart").json()["items"]) == 1)
 
 
+def test_taking_an_order_back_in_the_next_breath(user, model):
+    def ordered():
+        model([("add_to_cart", {"dish_id": DOSA})], "Added.")
+        me = user()
+        card = me.say("a masala dosa")["preview"]["preview"]["confirmation_id"]
+        assert (
+            me.say("haan, order kar do", confirmation_id=card)["order"]["order"]["status"]
+            == "PLACED"
+        )
+        model("To cancel, press Cancel.")
+        return me
+
+    for words in ("अरे नहीं नहीं, रुको, मत करो", "cancel my order", "order cancel kar do"):
+        assert ordered().say(words)["order"]["order"]["status"] == "CANCELLED", words
+    assert (
+        ordered().say("मत करो", spoken=True, sure=True)["order"]["order"]["status"] == "CANCELLED"
+    )
+
+    for words, how in (
+        ("nahi", {}),  # maybe "no, nothing else"
+        ("wait", {}),
+        ("don't add onions", {}),
+        ("mat karo", {"spoken": True, "sure": False}),  # maybe somebody else in the room
+    ):
+        me = ordered()
+        assert "order" not in me.say(words, **how), words
+        assert me.http.get("/api/orders").json()[0]["status"] != "CANCELLED"
+
+
+def test_show_me_never_ends_with_added(user, model):
+    model("Fruit Custard added. Enjoy!", "Gulab Jamun or Fruit Custard. Which one?")
+    me = user()
+    got = me.say("kuch meetha dikhao")
+    assert got["rewind"]["count"] == len("Fruit Custard added. Enjoy!") and "preview" not in got
+    assert me.http.get("/api/chat").json()["messages"][-1]["text"].startswith("Gulab Jamun or")
+
+
 def test_talking_about_the_dish_in_the_cart_is_no_false_claim(user, model):
     for message, reply in (
         ("tell me about it", "I picked the Mysore Masala Dosa because it's quick."),

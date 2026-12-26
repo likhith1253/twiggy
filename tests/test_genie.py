@@ -15,6 +15,7 @@ from app import genie, llm
 @pytest.mark.parametrize(
     "text",
     [
+        "Um, yes, order it.",
         "yes",
         "Yes!",
         "yes please",

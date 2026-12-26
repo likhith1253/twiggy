@@ -610,7 +610,7 @@ def activity(caller: Caller, limit: int = 30) -> list[dict]:
 
 
 @logged
-def cancel(caller: Caller, order_id: str) -> dict:
+def cancel(caller: Caller, order_id: str | None) -> dict:
     if caller.permission == "cart":
         raise Rule("NOT_ALLOWED", "The user lets this assistant fill the cart but not cancel.")
     with tx() as conn:

@@ -129,6 +129,10 @@ SAY = {  # every line that code says itself, in English and Hinglish
         "No problem, I haven't ordered it. Your cart's still here if you want to change anything.",
         "Koi baat nahi, order nahi kiya. Cart waisa hi hai, kuch badalna ho toh bolo.",
     ),
+    "cancelled": (
+        "Okay, I've cancelled that order. You don't pay anything for it.",
+        "Theek hai, woh order cancel kar diya. Uska kuch nahi dena hai.",
+    ),
     "changed": (
         "Wait, something changed since you last looked. Have a quick look again?",
         "Ek second, beech mein kuch badal gaya. Ek baar phir dekh lo?",
@@ -241,12 +245,17 @@ YES = (
 )
 # Out loud, "ok" or "theek hai" may be meant for someone else in the room.
 SPOKEN_YES = re.compile(r"\b(?:yes|yess|yeah|yep|haan|haanji|order|confirm|confirmed|place|book)\b")
-YES_EXTRA = "please|pls|plz|it|this|that|now|bhai|yaar|abhi|jaldi|correct|perfect|good|great|right"
+YES_EXTRA = "um|umm|uh|hm|hmm|am|amm|please|pls|plz|it|this|that|now|bhai|yaar|abhi|jaldi|correct|perfect|good|great|right"
 NO = (
     "no|nope|nah|nahi|nahin|nai|na|mat|mat karo|cancel|dont|do not|stop|not now|never mind"
-    "|nevermind|rehne do|rahne do|leave it|nahi chahiye|nahin chahiye|नहीं|नही|नहीं चाहिए|मत|मत करो|रहने दो"
+    "|ruko|ruk jao|roko|wait|nevermind|rehne do|rahne do|leave it|nahi chahiye|nahin chahiye|नहीं|नही|नहीं चाहिए|मत|मत करो|रहने दो"
 )
-NO_EXTRA = "please|pls|it|this|that|bhai|yaar|abhi|thanks|thank you|order|place|the|karo|kar"
+NO_EXTRA = (
+    "please|pls|it|this|that|bhai|yaar|abhi|thanks|thank you|order|place|the|karo|kar"
+    "|kar do|karna|my|arre|are|oh"
+)
+# After an order is placed, "no" and "wait" may mean anything, but these take it back.
+UNDO = re.compile(r"\b(?:cancel|mat|stop|dont|do not|rehne|rahne)\b")
 
 
 def bag(text: str) -> set[str]:
@@ -298,6 +307,10 @@ def is_yes(text: str) -> bool:
 
 def is_no(text: str) -> bool:
     return "?" not in text and only(roman(text), NO, NO_EXTRA)
+
+
+def undoes(text: str) -> bool:
+    return is_no(text) and UNDO.search(plain(roman(text))) is not None
 
 
 def is_hindi(text: str) -> bool:
@@ -611,6 +624,16 @@ async def confirm(turn: Turn, confirmation_id: str) -> None:
     )
 
 
+async def take_back_order(turn: Turn) -> None:
+    """ "Haan, order kar do... arre ruko, mat karo!" One sentence too late, but not for the kitchen."""
+    try:
+        order = await run_in_threadpool(orders.cancel, turn.caller, None)
+    except Rule as rule:
+        return turn.explain(rule)
+    turn.emit({"type": "order", "order": order})
+    turn.say("cancelled")
+
+
 async def show_again(turn: Turn, confirmation_id: str) -> None:
     """The same bill once more, because a spoken yes wasn't clear enough."""
     try:
@@ -653,6 +676,12 @@ async def answer(turn: Turn, body: "Message") -> None:
     if (pending or (shown and not asked_before)) and is_no(turn.message):
         await run_in_threadpool(drop, turn.caller, shown or pending)
         return turn.say("stopped")
+    if (
+        turn.last.get("line") == "placed"
+        and (body.sure or not body.spoken)
+        and undoes(turn.message)
+    ):
+        return await take_back_order(turn)
 
     # An answer to our question belongs to the request before it.
     request = f"{before}. {turn.message}" if asked_before else turn.message
@@ -842,9 +871,13 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
             turn, event["text"]
         ):
             # Models sometimes say "Added" without calling the tool, and the cart stays the same.
-            corrected = True
             turn.take_back(before)
             messages.append({"role": "assistant", "content": said})
+            if only_show(turn.message) and not pushed:  # it has no tool for adding in this turn
+                pushed = True
+                messages.append({"role": "user", "content": JUST_SHOW})
+                continue
+            corrected = True
             messages.append({"role": "user", "content": "The cart did not change: call the tool."})
             continue
         if invented and not repriced and not event["tool_calls"]:
@@ -886,6 +919,12 @@ async def loop(turn: Turn, client: Client, messages: list[dict]) -> None:
 FINISH = (
     "The user asked for food and the cart is still empty. Add the best match from the search now,"
     " or ask one short question if you can't tell what they want. Don't repeat what you said."
+)
+
+
+JUST_SHOW = (
+    "Nothing was added. The user only wants to see dishes: name your two or three favourites from"
+    " the search and ask which one they want."
 )
 
 
@@ -932,7 +971,9 @@ def known_prices(messages: list[dict]) -> set[int]:
 CLAIM = re.compile(
     r"(?:^|[.!\n]\s*|\bI(?:'ve| have)?(?: just)? )"
     r"(?:added|picked and added|switched|swapped|replaced)\b"
-    r"|\b(?:add|swap|switch|change|replace|badal) kar (?:di|diya|diye|dee)\b|\bin(?:to)? your cart now\b",
+    r"|\b(?:add|swap|switch|change|replace|badal) kar (?:di|diya|diye|dee)\b|\bin(?:to)? your cart now\b"
+    r"|\badd ho (?:gaya|gaye|gayi)\b"
+    r"|(?<!not )(?<!n't )(?<!n’t )(?<!be )(?<!nothing )(?<!nahi )\badded(?=[.!]|$)",
     re.IGNORECASE,
 )
 # The same in Genie's own words: "Grabbed the dal", "Dal Makhani utha li". Also fine about a dish that

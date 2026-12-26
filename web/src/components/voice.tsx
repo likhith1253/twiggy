@@ -95,6 +95,18 @@ export function useVoice(page: Page) {
     meter.fftSize = 2048;
     ctx.createMediaStreamSource(v.stream!).connect(meter);
     let misses = 0;
+    let writing: Promise<Heard> | null = null;
+    const { signal } = v.stop;
+    /** Records the next sentence. Gives up when `enough`, unless the person is already talking. */
+    const hear = async (enough: () => boolean) => {
+      const waiting = () => {
+        setState(writing || now.current.busy() ? "thinking" : "listening");
+        return enough();
+      };
+      return record(v, meter, () => setState("hearing"), waiting, now.current.card);
+    };
+    const write = async (sound: Blob): Promise<Heard> => (await request("/api/listen", { body: sound, signal })).json();
+
     while (!v.over) {
       const next = reply.current;
       if (next) {
@@ -104,22 +116,26 @@ export function useVoice(page: Page) {
         await sleep(350); // the room's echo of the last word
         continue;
       }
-      if (now.current.busy()) {
-        setState("thinking");
-        await sleep(100);
-        continue;
-      }
-      setState("listening");
-      const got = await record(v, meter, () => setState("hearing"), () => now.current.busy() || !!reply.current, now.current.card);
+      // The mic also hears while Genie works, so "...and no paneer" after a pause isn't lost.
+      let got = await hear(() => !!reply.current);
       if (v.over || !got) continue;
       if (got === "quiet") return stop("The mic went off after two quiet minutes. Tap it to talk.");
-      setState("thinking");
-      let heard: Omit<Heard, "card">;
+      const { card } = got;
+      const parts: Heard[] = [];
       try {
-        const r = await request("/api/listen", { body: got.sound, signal: v.stop.signal });
-        heard = await r.json();
+        // Whoever goes on talking while the words are written down is still in the same message.
+        while (got && got !== "quiet") {
+          let written = false;
+          const done = () => void (written = true);
+          writing = write(got.sound);
+          writing.then(done, done);
+          got = await hear(() => written);
+          parts.push(await writing);
+        }
+        writing = null;
       } catch (e) {
         if (v.over) return;
+        writing = null;
         if (!(e instanceof ApiError) || !["TOO_LONG", "TOO_MANY", "OFFLINE"].includes(e.code)) throw e;
         setNote(messageOf(e));
         await sleep(4000);
@@ -127,13 +143,20 @@ export function useVoice(page: Page) {
         continue;
       }
       if (v.over) return;
-      if (!heard.text) {
+      const said = parts.filter((p) => p.text);
+      if (!said.length) {
         // A noisy room must not use up everyone's voice quota.
         if (++misses >= 4) return stop("It's too noisy to hear you. Tap the mic to try again, or type.");
         continue;
       }
       misses = 0;
-      if (!now.current.busy()) await now.current.send({ ...heard, card: got.card });
+      setState("thinking");
+      while (now.current.busy() && !v.over) await sleep(50);
+      if (v.over) return;
+      reply.current = null; // the answer to what they have just added comes next
+      const join = (key: "text" | "shown") => said.map((p) => p[key]).join(" ");
+      void now.current.send({ text: join("text"), shown: join("shown"), sure: parts.every((p) => p.sure), card });
+      await sleep(50); // until the page knows that it is busy
     }
   }
 
@@ -198,7 +221,7 @@ async function record(v: Live, meter: AnalyserNode, onSpeech: () => void, interr
     let result: "again" | "done" | null = null;
     while (!result) {
       await sleep(STEP);
-      if (v.over || interrupted()) break;
+      if (v.over || (!voiced && interrupted())) break;
       meter.getFloatTimeDomainData(wave);
       const loudness = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length);
       const loud = loudness > Math.max(0.01, floor * 2.5);
@@ -222,7 +245,7 @@ async function record(v: Live, meter: AnalyserNode, onSpeech: () => void, interr
     await Promise.race([ended, sleep(1000)]);
     if (!result) return null;
     if (result === "done") return { sound: new Blob(pieces, { type: recorder.mimeType }), card: order || undefined };
-    if (performance.now() - began > 120_000) return "quiet";
+    if (performance.now() - began > 120_000) return "quiet" as const;
   }
 }
 
