@@ -4,6 +4,10 @@ Order food in six Indian cities by chatting with Genie, or from any AI assistant
 
 You choose what each assistant may do: fill your cart, order after you tap approve, or order alone within a budget you set, say ₹300 a day. Above that it has to ask you. Every order keeps a receipt that says who placed it and how we know you agreed.
 
+[![Ordering a dosa in the chat: the search, the bill, a yes in Hinglish and the delivery](docs/demo.webp)](https://twiggy-lvne.onrender.com/assets/demo.mp4)
+
+The whole order in 47 seconds, with the waiting shortened. Click it for the [full-size video](https://twiggy-lvne.onrender.com/assets/demo.mp4).
+
 ## Try it
 
 Live at **https://twiggy-lvne.onrender.com**
