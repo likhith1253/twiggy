@@ -126,6 +126,18 @@ RATE_LIMITS=off uv run --env-file .env uvicorn app.main:app   # one terminal
 uv run python -m evals.load --users 100                       # another
 ```
 
+## AI usage log
+
+| Tool | Used for |
+|---|---|
+| Gemini | Researching the problem statement and collecting background on it |
+| ChatGPT | Understanding that research and cutting it down to short, useful notes |
+| Claude | Coding: the app, the tests and these docs |
+
+**Where the work was checked.** Unit and database tests run on every push, and the 48 eval conversations score what is in the cart, not what the reply says. Trying the live site by typing and speaking found things the tests didn't: "something sweet" brought pav bhaji, "show me" added a dish without asking, and a swap was announced that never happened. Each one was fixed.
+
+**Where AI isn't used.** Code decides whether a dish fits the diet and allergies, what the bill says, whether a message is a yes, and who may order. The model suggests, and has no tool that places an order.
+
 ## Folders
 
 ```
