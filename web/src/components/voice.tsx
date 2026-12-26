@@ -17,6 +17,7 @@ export const SAYS: Record<State, string> = {
   speaking: "Genie is speaking",
 };
 const STEP = 50; // ms between looks at the loudness
+const PATIENCE = 5000; // ms that someone still talking, or a noisy room, may hold up what comes next
 const REMEMBER = "twiggy-voice";
 const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms));
 
@@ -131,6 +132,7 @@ export function useVoice(page: Page) {
           writing.then(done, done);
           got = await hear(() => written);
           parts.push(await writing);
+          if (!parts.at(-1)!.text) break; // a noise, so what follows is probably noise too
         }
         writing = null;
       } catch (e) {
@@ -146,6 +148,7 @@ export function useVoice(page: Page) {
       const said = parts.filter((p) => p.text);
       if (!said.length) {
         // A noisy room must not use up everyone's voice quota.
+        if (now.current.busy() || reply.current) continue;
         if (++misses >= 4) return stop("It's too noisy to hear you. Tap the mic to try again, or type.");
         continue;
       }
@@ -219,9 +222,12 @@ async function record(v: Live, meter: AnalyserNode, onSpeech: () => void, interr
     let last = 0;
     let order: string | undefined;
     let result: "again" | "done" | null = null;
+    let due = 0; // when somebody started to wait for this sentence to end
     while (!result) {
       await sleep(STEP);
-      if (v.over || (!voiced && interrupted())) break;
+      if (v.over) break;
+      if (!interrupted()) due = 0;
+      else if (!voiced || performance.now() - (due ||= performance.now()) > PATIENCE) break;
       meter.getFloatTimeDomainData(wave);
       const loudness = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length);
       const loud = loudness > Math.max(0.01, floor * 2.5);
