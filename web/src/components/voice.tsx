@@ -125,14 +125,18 @@ export function useVoice(page: Page) {
       const parts: Heard[] = [];
       try {
         // Whoever goes on talking while the words are written down is still in the same message.
+        // Not for ever: in a noisy room, something always goes on.
+        const began = performance.now();
+        let enough = false;
         while (got && got !== "quiet") {
           let written = false;
           const done = () => void (written = true);
           writing = write(got.sound);
           writing.then(done, done);
-          got = await hear(() => written);
-          parts.push(await writing);
-          if (!parts.at(-1)!.text) break; // a noise, so what follows is probably noise too
+          got = enough ? null : await hear(() => written);
+          const part = await writing;
+          parts.push(part);
+          enough = !part.text || performance.now() - began > 2 * PATIENCE;
         }
         writing = null;
       } catch (e) {
